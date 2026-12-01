@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PMSM 教学实验</title>
+<style>
+  :root{color-scheme:dark;--bg:#10151f;--card:#192334;--line:#34455d;
+    --text:#ecf3ff;--muted:#acbdd4;--yellow:#ffd166}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.55 system-ui,"Microsoft YaHei","Hiragino Sans",Meiryo,sans-serif}
+  header{display:flex;align-items:flex-start;justify-content:space-between;
+    gap:12px;padding:16px 16px 8px;flex-wrap:wrap}
+  h1{font-size:clamp(19px,3vw,25px);margin:0}
+  h2{font-size:16px;margin:0 0 8px}
+  p{margin:6px 0}
+  small,.muted{color:var(--muted)}
+  main{display:grid;grid-template-columns:minmax(250px,295px) minmax(0,1fr);
+    gap:12px;padding:8px 16px 20px;align-items:start}
+  .plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .card{min-width:0;background:var(--card);border:1px solid var(--line);
+    padding:12px;border-radius:10px}
+  .wide{grid-column:1/-1}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:7px 0}
+  .block{display:block;margin:8px 0}
+  button,select{font:inherit;color:inherit;background:#263952;border:1px solid #526987;
+    padding:5px 8px;border-radius:6px;max-width:100%}
+  button{cursor:pointer}
+  button.active{background:#765315;border-color:var(--yellow)}
+  button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
+  input[type=range]{display:block;width:100%;margin:4px 0}
+  output{color:var(--yellow);font-variant-numeric:tabular-nums}
+  #view{height:clamp(290px,48vh,470px);background:#0b111b;border-radius:8px;overflow:hidden}
+  #view canvas{width:100%;height:100%;display:block}
+  canvas.plot{width:100%;height:190px;display:block;background:#0b111b;border-radius:7px}
+  #history{height:255px}
+  #torque{height:210px}
+  .legend{font-size:12px}
+  hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+  [hidden]{display:none!important}
+  @media(max-width:850px){main{grid-template-columns:1fr}}
+  @media(max-width:590px){.plots{grid-template-columns:1fr}main{padding-inline:8px}}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <div>
+    <h1 data-t="title"></h1>
+    <p class="muted" data-t="subtitle"></p>
+  </div>
+  <label>语言 / 言語
+    <select id="lang" aria-label="语言 / 言語">
+      <option value="zh">简体中文</option>
+      <option value="ja">日本語</option>
+    </select>
+  </label>
+</header>
+
+<main>
+  <aside class="card">
+    <h2 data-t="controls"></h2>
+    <label class="block">
+      <span data-t="mode"></span>
+      <select id="mode">
+        <option value="sync" data-t="sync"></option>
+        <option value="field" data-t="field"></option>
+        <option value="dynamic" data-t="dynamic"></option>
+        <option value="dq" data-t="dq"></option>
+      </select>
+    </label>
+    <p id="hint" class="muted"></p>
+    <div class="row">
+      <button id="pause"></button>
+      <button id="step"></button>
+      <button id="reset" data-t="reset"></button>
+    </div>
+
+    <label class="block"><span id="thetaLabel"></span>：<output id="thetaOut"></output>
+      <input id="theta" type="range" min="0" max="360" step="1" value="0">
+    </label>
+    <label class="block" id="deltaBox"><span data-t="delta"></span>：<output id="deltaOut"></output>
+      <input id="delta" type="range" min="-180" max="180" step="1" value="30">
+    </label>
+    <div id="dqBox" hidden>
+      <label class="block"><span data-t="id"></span>：<output id="idOut"></output>
+        <input id="id" type="range" min="-1" max="1" step=".01" value="0">
+      </label>
+      <label class="block"><span data-t="iq"></span>：<output id="iqOut"></output>
+        <input id="iq" type="range" min="-1" max="1" step=".01" value=".60">
+      </label>
+    </div>
+
+    <div id="fieldBox" hidden>
+      <div class="row">
+        <button id="reverse" data-t="reverse"></button>
+        <output id="sequence">A–B–C</output>
+      </div>
+      <div class="row">
+        <label style="color:#ff6b6b"><input type="checkbox" data-phase="0" checked>A</label>
+        <label style="color:#55dfa0"><input type="checkbox" data-phase="1" checked>B</label>
+        <label style="color:#78aaff"><input type="checkbox" data-phase="2" checked>C</label>
+      </div>
+    </div>
+    <div id="loadBox" hidden>
+      <label class="block"><span data-t="load"></span>：<output id="loadOut"></output>
+        <input id="load" type="range" min="0" max="1.4" step=".01" value=".70">
+      </label>
+      <button id="apply" data-t="apply"></button>
+      <p class="muted" data-t="loadHelp"></p>
+    </div>
+
+    <hr>
+    <label class="block"><span data-t="explode"></span>：<output id="explodeOut"></output>
+      <input id="explode" type="range" min="0" max="100" value="0">
+    </label>
+    <div class="row">
+      <button class="active" data-focus="all" data-t="all"></button>
+      <button data-focus="stator" data-t="stator"></button>
+      <button data-focus="winding" data-t="winding"></button>
+      <button data-focus="rotor" data-t="rotor"></button>
+      <button data-focus="magnet" data-t="magnet"></button>
+    </div>
+    <p id="partInfo" class="muted"></p>
+    <div class="row">
+      <button id="top" data-t="top"></button><button id="iso" data-t="iso"></button>
+    </div>
+    <label class="block"><input type="checkbox" id="showI" checked> <span data-t="showI"></span></label>
+    <label class="block"><input type="checkbox" id="showB" checked> <span data-t="showB"></span></label>
+    <label class="block"><input type="checkbox" id="showAxes" checked> <span data-t="showAxes"></span></label>
+    <label class="block"><input type="checkbox" id="showPM" checked> <span data-t="showPM"></span></label>
+    <label class="block"><span data-t="source"></span>
+      <select id="source">
+        <option value="stator" data-t="bs"></option>
+        <option value="pm" data-t="bp"></option>
+        <option value="sum" data-t="sum"></option>
+      </select>
+    </label>
+  </aside>
+
+  <section class="plots">
+    <section class="card wide">
+      <h2 data-t="motor"></h2>
+      <div id="view"></div>
+      <p id="webglNote" class="muted" hidden data-t="webgl"></p>
+      <p class="muted" data-t="motorHelp"></p>
+      <div id="readout"></div>
+    </section>
+    <section class="card">
+      <h2 data-t="wave"></h2>
+      <canvas class="plot" id="wave" data-a="wave"></canvas>
+      <small id="waveHelp"></small>
+    </section>
+    <section class="card">
+      <h2 data-t="gap"></h2>
+      <canvas class="plot" id="gap" data-a="gap"></canvas>
+      <div class="row legend">
+        <span style="color:#ffd166" data-t="bs"></span>
+        <span style="color:#ff829a" data-t="bp"></span>
+        <span style="color:#55dfa0" data-t="one"></span>
+        <span style="color:#49e1df" data-t="sum"></span>
+      </div>
+      <label><span data-t="one"></span>
+        <select id="phase">
+          <option value="-1" data-t="off"></option>
+          <option value="0">A</option><option value="1">B</option><option value="2">C</option>
+        </select>
+      </label>
+    </section>
+    <section class="card">
+      <h2 data-t="dqPlot"></h2>
+      <canvas class="plot" id="dqPlot" data-a="dqPlot"></canvas>
+      <p id="dqText"></p>
+      <small data-t="dqHelp"></small>
+    </section>
+    <section class="card">
+      <h2 data-t="history"></h2>
+      <canvas class="plot" id="history" data-a="history"></canvas>
+      <small data-t="historyHelp"></small>
+    </section>
+    <section class="card wide">
+      <h2 data-t="torque"></h2>
+      <canvas class="plot" id="torque" data-a="torque"></canvas>
+      <p id="torqueText"></p>
+      <small data-t="torqueHelp"></small>
+    </section>
+  </section>
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const dict = {
+  title:['PMSM：从三相电流到电磁转矩','PMSM：三相電流から電磁トルクまで'],
+  subtitle:['12 槽／8 极 · 表贴式永磁同步电机 · 理想气隙基波模型',
+    '12スロット／8極 · 表面磁石形永久磁石同期モータ · 理想空隙基本波モデル'],
+  controls:['实验控制','実験操作'],mode:['实验模式','実験モード'],
+  sync:['预设同步：观察电角与机械角','同期回転：電気角と機械角'],
+  field:['定子场：单相贡献与相序','固定子磁界：各相の寄与と相順'],
+  dynamic:['动态：负载阶跃','動特性：負荷ステップ'],
+  dq:['d–q 电流独立控制','d–q 軸電流の独立制御'],
+  syncHint:['转子角度按预设角差跟随电流空间矢量，不模拟机械响应。',
+    '設定した角度差を保って回転子が電流空間ベクトルに追従します。機械応答は計算しません。'],
+  fieldHint:['锁住转子。各相开关表示独立给定的相电流，不是三线逆变器断相。',
+    '回転子を固定します。各相のスイッチは独立した電流指令であり、三線式インバータの欠相を表すものではありません。'],
+  dynamicHint:['从同步平衡状态开始，由转动方程计算转子响应。固定频率，无速度闭环。',
+    '同期平衡状態から回転運動方程式で応答を計算します。励磁周波数は固定で、速度フィードバックはありません。'],
+  dqHint:['独立给定两轴电流，经逆 Park、逆 Clarke 得到三相电流。理想电流跟踪，无限流；转速预设。',
+    '各軸の指令値から逆パーク変換と逆クラーク変換で三相電流を求めます。理想電流追従、電流制限なし、回転速度は所定値です。'],
+  pause:['暂停','一時停止'],resume:['继续','再開'],
+  stepA:['单步 +15°电角','1ステップ：電気角 +15°'],
+  stepT:['单步 +0.05 s','1ステップ：+0.05 s'],reset:['复位','リセット'],
+  theta:['A 相参考电角','A相基準の電気角'],thetaR:['转子电角','回転子電気角'],
+  delta:['转矩角 δ（电角）','トルク角 δ（電気角）'],
+  id:['d 轴电流指令','d軸電流指令'],iq:['q 轴电流指令','q軸電流指令'],
+  reverse:['交换 B、C 相序','B相とC相を入れ替え'],
+  load:['阶跃后的负载转矩','ステップ後の負荷トルク'],
+  apply:['施加负载并运行','負荷を加えて実行'],
+  loadHelp:['先试 0.70；复位后试 1.20，对比重新同步与失步。',
+    'まず0.70を試し、リセット後に1.20を試して、再同期と脱調を比較してください。'],
+  explode:['拆解程度','分解表示'],
+  all:['全部','全体'],stator:['定子','固定子'],winding:['绕组','巻線'],
+  rotor:['转子铁芯','回転子鉄心'],magnet:['永磁体','永久磁石'],
+  allInfo:['拆解只改变显示位置，不改变计算结果。','分解表示は表示位置だけを変え、計算結果には影響しません。'],
+  statorInfo:['12 个定子齿与磁体之间留有气隙。','12個の固定子歯と磁石の間に空隙があります。'],
+  windingInfo:['同相齿线圈采用相同局部绕向，每隔 90°机械角重复。',
+    '同相の集中巻コイルは局所的な巻方向が同じで、機械角90°ごとに繰り返します。'],
+  rotorInfo:['电角转一圈，8 极同步转子转过 90°机械角。',
+    '電気角が一周すると、8極の同期回転子は機械角90°回転します。'],
+  magnetInfo:['8 个磁极按 N、S 交替排列。','8個の磁極がN極とS極で交互に並びます。'],
+  top:['轴向端视','軸方向から見る'],iso:['斜视','斜めから見る'],
+  showI:['线圈电流箭头','巻線電流の矢印'],showB:['气隙磁场箭头','空隙磁界の矢印'],
+  showAxes:['转子 +d、+q 轴','回転子の +d、+q 軸'],showPM:['永磁体磁链方向','永久磁石の鎖交磁束方向'],
+  source:['3D 气隙箭头分量','3D空隙ベクトルの成分'],
+  bs:['定子分量','固定子成分'],bp:['永磁体分量','永久磁石成分'],
+  sum:['叠加（等基准幅值）','合成（同一基準振幅）'],one:['所选相的贡献','選択した相の寄与'],
+  off:['不显示','表示しない'],motor:['电机结构与磁场方向','モータ構造と磁界の向き'],
+  motorHelp:[
+    '线圈箭头按相着色，长度表示瞬时电流绝对值。气隙黄／紫表示径向向外／向内的归一化磁通密度，不是磁力线。粉＝+d，蓝＝+q，橙＝永磁体磁链。+q 比 +d 超前 22.5°机械角。',
+    '巻線矢印は相ごとに色分けされ、長さは瞬時電流の絶対値を表します。空隙の黄／紫は外向き／内向きの正規化磁束密度で、磁力線ではありません。桃＝+d、青＝+q、橙＝永久磁石の鎖交磁束。+qは+dより機械角22.5°進みます。'
+  ],
+  webgl:['3D 视图未加载，请检查网络或浏览器的 WebGL 支持。下方图表仍可使用。',
+    '3D表示を読み込めません。ネットワークやブラウザのWebGL対応をご確認ください。下のグラフは利用できます。'],
+  wave:['三相电流波形','三相電流波形'],
+  waveHelp:['白线：当前 A 相参考电角。','白線：現在のA相基準電気角。'],
+  waveDQ:['白线：当前转子电角；三相电流由两轴指令反算。','白線：現在の回転子電気角。三相電流は各軸の指令値から逆変換して求めます。'],
+  gap:['气隙展开 · 横轴为机械角','空隙展開図 · 横軸は機械角'],
+  dqPlot:['d–q 投影与转矩角 · 电角坐标','d–q 軸への投影とトルク角 · 電気角座標'],
+  dqHelp:['黄色为电流矢量，角弧 δ 从 +d 指向电流矢量。青色条是归一化电磁转矩。',
+    '黄色は電流ベクトル。角度δは+d軸から電流ベクトルまでの角度です。水色のバーは正規化電磁トルクです。'],
+  history:['动态曲线 · 最近 20 秒','応答波形 · 直近20秒'],
+  historyHelp:['橙色为负载，青色为电磁转矩。角差按 ±180° 折返。',
+    '橙は負荷トルク、水色は電磁トルクです。角度差は±180°で折り返して表示します。'],
+  historyEmpty:['切到「动态：负载阶跃」开始记录','「動特性：負荷ステップ」で記録を開始'],
+  speed:['转速','回転速度'],torqueRow:['电磁转矩／负载','電磁トルク／負荷'],
+  angleRow:['转矩角','トルク角'],
+  torque:['转矩–角度曲线 · Tₑ = Tₘₐₓ sin δ','トルク角特性 · Tₑ = Tₘₐₓ sin δ'],
+  torqueHelp:['青点是当前状态；橙虚线是维持同步所需的转矩（含阻尼）。正斜率支上的空心点表示稳态目标，不保证阶跃后一定能捕获同步。',
+    '水色の点は現在状態、橙の破線は同期維持に必要なトルク（減衰分を含む）です。正勾配側の白抜き点は定常目標であり、ステップ後の再同期を保証するものではありません。'],
+  fixedRef:['固定幅值、三相平衡时的参考曲线；当前不标工作点。',
+    '一定振幅の平衡三相電流に対する参考特性です。動作点は表示しません。'],
+  zero:['电流矢量为零，转矩为零，δ 未定义。','電流ベクトルとトルクはゼロで、δは定義されません。'],
+  locked:['锁定转子，仅显示投影','回転子固定：投影のみ表示'],
+  need:['同步所需','同期に必要なトルク'],stable:['稳定支目标角','安定側の目標角'],
+  limit:['达到峰值，无恢复裕量','ピークに到達：復元余裕なし'],
+  noSync:['超过峰值，无同步平衡点','ピーク超過：同期平衡点なし'],
+  n0:['第 0 块 N 极机械角','基準N極の機械角'],
+  bPhase:['定子基波电角','固定子基本波の電気角'],
+  bMag:['幅值','振幅'],angleNone:['未定义','未定義']
+};
+
+let lang = 'zh';
+try { if (localStorage.getItem('pmsmLanguage') === 'ja') lang = 'ja'; } catch {}
+const t = k => dict[k][lang === 'ja' ? 1 : 0];
+
+const TAU=2*Math.PI, DEG=Math.PI/180, P=4, N=12, POLES=8;
+const AX=[0,TAU/3,2*TAU/3], C=['#ff6b6b','#55dfa0','#78aaff'];
+const WE=TAU*.65, WS=WE/P, J=.8, B=.12, LOAD0=.30;
+const wrap=a=>((a%TAU)+TAU)%TAU;
+const signed=a=>wrap(a+Math.PI)-Math.PI;
+const num=id=>Number($(id).value);
+const fmt=(a,n=2)=>Math.abs(a)<.5*10**(-n)?(0).toFixed(n):a.toFixed(n);
+const angle=a=>`${fmt(a/DEG,1)}°`;
+
+let mode='sync', running=true, reverse=false, focus='all';
+let theta=0, rotor=0, omega=WS, time=0, load=LOAD0, nextSample=.04;
+let history=[], marks=[], scrub=null, cycleStart=0;
+const phases=[...document.querySelectorAll('[data-phase]')];
+const focusButtons=[...document.querySelectorAll('[data-focus]')];
+
+function inversePark(id,iq,a){
+  const c=Math.cos(a),s=Math.sin(a);
+  return [id*c-iq*s,id*s+iq*c];
+}
+function inverseClarke(alpha,beta){
+  const q=Math.sqrt(3)*beta/2;
+  return [alpha,-alpha/2+q,-alpha/2-q];
+}
+function currents(a){
+  if(mode==='dq') return inverseClarke(...inversePark(num('id'),num('iq'),a));
+  return AX.map((axis,k)=>
+    mode==='field'&&!phases[k].checked ? 0 : Math.cos(a-(reverse?-axis:axis)));
+}
+
+// 12个等匝齿线圈使用相同局部绕向，投影到8极空间基波。
+function field(i,only=-1){
+  let x=0,z=0;
+  for(let s=0;s<N;s++){
+    const k=s%3;
+    if(only>=0&&k!==only) continue;
+    const a=P*TAU*s/N;
+    x+=i[k]*Math.cos(a); z+=i[k]*Math.sin(a);
+  }
+  return {x:2*x/N,z:2*z/N};
+}
+function project(f){
+  const a=P*rotor,c=Math.cos(a),s=Math.sin(a);
+  return {d:f.x*c+f.z*s,q:-f.x*s+f.z*c};
+}
+function bs(f,a){return f.x*Math.cos(P*a)+f.z*Math.sin(P*a)}
+function bp(a){return Math.cos(P*(a-rotor))}
+function state(){
+  const i=currents(mode==='dq'?P*rotor:theta);
+  const f=field(i);
+  return {i,f,dq:project(f)};
+}
+function setKinematicRotor(){
+  if(mode==='sync') rotor=(theta-num('delta')*DEG)/P;
+  if(mode==='dq') rotor=theta/P;
+}
+function record(){
+  const {dq}=state();
+  history.push({t:time,w:omega/WS,te:dq.q,tl:load,a:signed(theta-P*rotor)/DEG});
+  while(history.length>1&&history[1].t<time-20) history.shift();
+  marks=marks.filter(v=>v>=time-20);
+}
+function reset(){
+  theta=0;rotor=0;time=0;load=LOAD0;omega=mode==='field'?0:WS;
+  scrub=null;cycleStart=0;history=[];marks=[];nextSample=.04;
+  if(mode==='dynamic'){
+    rotor=-Math.asin(LOAD0+B*WS)/P;
+    record();
+  }else setKinematicRotor();
+}
+function advance(dt){
+  scrub=null;
+  const steps=Math.ceil(dt*240);
+  if(!steps)return;
+  const h=dt/steps;
+  for(let k=0;k<steps;k++){
+    if(mode==='dynamic'){
+      const {dq}=state();
+      omega+=(dq.q-load-B*omega)*h/J;
+      rotor+=omega*h;
+    }
+    theta+=WE*h;
+    setKinematicRotor();
+    time+=h;
+    if(mode==='dynamic'&&time>=nextSample){record();nextSample+=.04}
+  }
+}
+function syncUI(){
+  $('hint').textContent=t(mode+'Hint');
+  $('thetaLabel').textContent=t(mode==='dq'?'thetaR':'theta');
+  $('theta').disabled=mode==='dynamic';
+  $('deltaBox').hidden=mode!=='sync';
+  $('fieldBox').hidden=mode!=='field';
+  $('loadBox').hidden=mode!=='dynamic';
+  $('dqBox').hidden=mode!=='dq';
+  $('pause').textContent=t(running?'pause':'resume');
+  $('step').textContent=t(mode==='dynamic'?'stepT':'stepA');
+  $('waveHelp').textContent=t(mode==='dq'?'waveDQ':'waveHelp');
+  $('partInfo').textContent=t(focus+'Info');
+  $('sequence').textContent=reverse?'A–C–B':'A–B–C';
+}
+function translate(){
+  document.documentElement.lang=lang==='ja'?'ja':'zh-CN';
+  document.title=t('title');
+  document.querySelectorAll('[data-t]').forEach(el=>el.textContent=t(el.dataset.t));
+  document.querySelectorAll('[data-a]').forEach(el=>el.setAttribute('aria-label',t(el.dataset.a)));
+  syncUI();
+}
+$('lang').value=lang;
+$('lang').onchange=e=>{
+  lang=e.target.value;
+  try{localStorage.setItem('pmsmLanguage',lang)}catch{}
+  translate();
+};
+$('mode').onchange=e=>{
+  mode=e.target.value;reverse=false;phases.forEach(el=>el.checked=true);
+  running=mode!=='dynamic';reset();syncUI();
+};
+$('pause').onclick=()=>{running=!running;syncUI()};
+$('step').onclick=()=>{
+  running=false;advance(mode==='dynamic'?.05:15*DEG/WE);syncUI();
+};
+$('reset').onclick=()=>{running=false;reset();syncUI()};
+$('reverse').onclick=()=>{reverse=!reverse;syncUI()};
+$('theta').oninput=e=>{
+  running=false;
+  if(scrub===null)cycleStart=theta-wrap(theta);
+  scrub=Number(e.target.value);
+  theta=cycleStart+scrub*DEG;
+  setKinematicRotor();syncUI();
+};
+$('delta').oninput=setKinematicRotor;
+$('apply').onclick=()=>{
+  if(mode!=='dynamic')return;
+  record();load=num('load');marks.push(time);record();running=true;syncUI();
+};
+focusButtons.forEach(el=>el.onclick=()=>{
+  focus=el.dataset.focus;
+  focusButtons.forEach(b=>b.classList.toggle('active',b===el));
+  syncUI();motor?.setFocus();
+});
+
+// 3D加载失败时，二维实验仍继续运行。
+let motor=null;
+async function init3D(){
+  const T=await import('three');
+  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
+  const el=$('view'),scene=new T.Scene();
+  scene.background=new T.Color(0x0b111b);
+  const camera=new T.PerspectiveCamera(40,1,.1,100);
+  const renderer=new T.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  el.appendChild(renderer.domElement);
+  let orbit;
+  function pose(top){
+    orbit?.dispose();
+    camera.up.set(0,top?0:1,top?-1:0);
+    camera.position.set(...(top?[0,14,0]:[8,8,9]));
+    camera.lookAt(0,0,0);
+    orbit=new OrbitControls(camera,renderer.domElement);
+    orbit.enableDamping=true;
+    orbit.minDistance=5;orbit.maxDistance=35;orbit.update();
+  }
+  $('top').onclick=()=>pose(true);
+  $('iso').onclick=()=>pose(false);
+  pose(false);
+  const resize=()=>{
+    const w=el.clientWidth,h=el.clientHeight;
+    if(!w||!h)return;
+    camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);
+  };
+  new ResizeObserver(resize).observe(el);resize();
+  scene.add(new T.HemisphereLight(0xe0efff,0x475875,2.2));
+  const light=new T.DirectionalLight(0xffffff,2);
+  light.position.set(5,9,6);scene.add(light);
+
+  const L=3,groups={};
+  for(const k of ['stator','winding','rotor','magnet']){
+    groups[k]=new T.Group();scene.add(groups[k]);
+  }
+  const radial=a=>new T.Vector3(Math.cos(a),0,Math.sin(a));
+  const mat=color=>new T.MeshStandardMaterial({color,metalness:.32,roughness:.48});
+  const mesh=(g,c)=>new T.Mesh(g,mat(c));
+  function extrude(shape){
+    const g=new T.ExtrudeGeometry(shape,{depth:L,bevelEnabled:false,curveSegments:48});
+    g.rotateX(-Math.PI/2);g.translate(0,-L/2,0);return g;
+  }
+  function ring(ro,ri,c){
+    const shape=new T.Shape(),hole=new T.Path();
+    shape.absarc(0,0,ro,0,TAU,false);
+    hole.absarc(0,0,ri,0,TAU,true);shape.holes.push(hole);
+    return mesh(extrude(shape),c);
+  }
+  groups.stator.add(ring(3.62,3,0x8596ad));
+  groups.rotor.add(ring(2,.4,0x657992));
+  groups.rotor.add(mesh(new T.CylinderGeometry(.4,.4,L+1.34,36),0xd3dfef));
+
+  const coils=[];
+  for(let s=0;s<N;s++){
+    const a=s*TAU/N;
+    const tooth=mesh(new T.BoxGeometry(.55,L,.46),0xa2b0c3);
+    tooth.position.copy(radial(a).multiplyScalar(2.82));tooth.rotation.y=-a;
+    groups.stator.add(tooth);
+    const coil=new T.Group();
+    coil.position.copy(tooth.position);coil.rotation.y=-a;groups.winding.add(coil);
+
+    // 正电流按给定顶点顺序沿整个闭环流动，局部绕向各齿一致。
+    const points=[[-1.65,-.32],[1.65,-.32],[1.65,.32],[-1.65,.32]]
+      .map(([y,z])=>new T.Vector3(0,y,z));
+    const path=new T.CurvePath();
+    points.forEach((v,k)=>path.add(new T.LineCurve3(v,points[(k+1)%4])));
+    const wire=mesh(new T.TubeGeometry(path,64,.058,8,true),C[s%3]);
+    coil.add(wire);
+    const arrows=points.map((p,k)=>{
+      const q=points[(k+1)%4],dir=q.clone().sub(p).normalize();
+      const mid=p.clone().lerp(q,.5);
+      // 靠近观察侧且略离开导体；两条轴向导体的箭头方向相反。
+      mid.x+=.1;
+      const ar=new T.ArrowHelper(dir,mid,.1,new T.Color(C[s%3]),.06,.06);
+      coil.add(ar);
+      return {ar,dir,neg:dir.clone().negate(),mid,max:k%2===0?1.25:.49};
+    });
+    coils.push({wire,arrows});
+  }
+  for(let k=0;k<POLES;k++){
+    const a=k*TAU/POLES,half=.81*TAU/POLES/2;
+    const shape=new T.Shape();
+    shape.absarc(0,0,2.35,-half,half,false);
+    shape.absarc(0,0,2,half,-half,true);shape.closePath();
+    const magnet=mesh(extrude(shape),k%2?0x386bed:0xe6494d);
+    magnet.rotation.y=-a;groups.magnet.add(magnet);
+  }
+  const samples=Array.from({length:64},(_,k)=>{
+    const a=k*TAU/64,r=radial(a);
+    const ar=new T.ArrowHelper(r,new T.Vector3(),.1,0xffd166,.04,.04);
+    scene.add(ar);
+    return {a,r,neg:r.clone().negate(),ar};
+  });
+  const axes=new T.Group();scene.add(axes);
+  const dAr=new T.ArrowHelper(radial(0),new T.Vector3(),2.22,0xff829a,.23,.14);
+  const qAr=new T.ArrowHelper(radial(Math.PI/(2*P)),new T.Vector3(),2.22,0x78aaff,.23,.14);
+  const pmAr=new T.ArrowHelper(radial(0),new T.Vector3(2.29,0,0),.52,0xffa34e,.21,.14);
+  axes.add(dAr,qAr,pmAr);
+
+  function setFocus(){
+    for(const [k,g] of Object.entries(groups)){
+      const full=focus==='all'||focus===k;
+      g.traverse(o=>{
+        if(!o.isMesh||!o.material.isMeshStandardMaterial)return;
+        o.material.transparent=!full;o.material.opacity=full?1:.14;
+        o.material.depthWrite=full;o.material.needsUpdate=true;
+      });
+    }
+  }
+  setFocus();
+  return {setFocus,draw({i,f}){
+    const e=num('explode')/100;
+    groups.stator.position.y=-4.8*e;
+    groups.winding.position.y=-2.3*e;
+    groups.rotor.position.y=2.3*e;
+    groups.magnet.position.y=4.8*e;
+    groups.rotor.rotation.y=groups.magnet.rotation.y=-rotor;
+    axes.rotation.y=-rotor;
+    axes.position.y=L/2+.35+groups.magnet.position.y;
+    dAr.visible=qAr.visible=$('showAxes').checked;
+    pmAr.visible=$('showPM').checked;
+
+    const source=$('source').value,show=$('showB').checked;
+    const y=L/2+.18+(source==='pm'?groups.magnet.position.y:groups.stator.position.y);
+    for(const {a,r,neg,ar} of samples){
+      const v=source==='pm'?bp(a):source==='sum'?bs(f,a)+bp(a):bs(f,a);
+      ar.visible=show&&Math.abs(v)>.025;
+      if(!ar.visible)continue;
+      ar.position.set(r.x*2.44,y,r.z*2.44);
+      ar.setDirection(v>=0?r:neg);
+      ar.setColor(v>=0?0xffd166:0xbc8aff);
+      const length=.16*Math.abs(v);
+      ar.setLength(length,Math.min(.07,length*.57),Math.min(.056,length*.55));
+    }
+    const showI=$('showI').checked&&(focus==='all'||focus==='winding');
+    coils.forEach(({wire,arrows},s)=>{
+      const v=i[s%3],m=Math.abs(v);
+      wire.material.emissive.set(C[s%3]);wire.material.emissiveIntensity=.48*m;
+      for(const {ar,dir,neg,mid,max} of arrows){
+        ar.visible=showI&&m>.025;
+        if(!ar.visible)continue;
+        const u=v>=0?dir:neg,length=max*m,head=Math.min(.18,length*.48);
+        ar.position.copy(mid).addScaledVector(u,-length/2);
+        ar.setDirection(u);ar.setLength(length,head,Math.min(.13,head*.86));
+      }
+    });
+    orbit.update();renderer.render(scene,camera);
+  }};
+}
+
+function canvas(id){
+  const el=$(id),w=el.clientWidth,h=el.clientHeight,d=Math.min(window.devicePixelRatio||1,2);
+  const cw=Math.round(w*d),ch=Math.round(h*d);
+  if(el.width!==cw||el.height!==ch){el.width=cw;el.height=ch}
+  const g=el.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
+  g.font='12px system-ui,sans-serif';return {g,w,h};
+}
+function text(g,s,x,y,c='#acbdd4',align='left'){
+  g.fillStyle=c;g.textAlign=align;g.fillText(s,x,y);
+}
+function line(g,x,y,X,Y,c='#354761',width=1,dash=[]){
+  g.strokeStyle=c;g.lineWidth=width;g.setLineDash(dash);
+  g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.stroke();g.setLineDash([]);
+}
+function trace(g,n,xy,c,width=2){
+  g.strokeStyle=c;g.lineWidth=width;g.beginPath();
+  for(let k=0;k<=n;k++){
+    const [x,y]=xy(k/n);if(k)g.lineTo(x,y);else g.moveTo(x,y);
+  }
+  g.stroke();
+}
+function dot(g,x,y,r,c,hollow=false){
+  g.beginPath();g.arc(x,y,r,0,TAU);
+  if(hollow){g.strokeStyle=c;g.lineWidth=2;g.stroke()}
+  else{g.fillStyle=c;g.fill()}
+}
+function arrow2(g,x,y,dx,dy,c){
+  const length=Math.hypot(dx,dy);
+  if(length<.5)return;
+  const a=Math.atan2(dy,dx),head=Math.min(8,length*.4);
+  line(g,x,y,x+dx,y+dy,c,2);
+  for(const b of [-.55,.55])
+    line(g,x+dx,y+dy,x+dx-head*Math.cos(a+b),y+dy-head*Math.sin(a+b),c,2);
+}
+function degreeGrid(g,w,h,limit){
+  const x=u=>39+u*(w-59),y=v=>h/2-3-v/limit*(h/2-26);
+  for(let k=0;k<=4;k++){
+    line(g,x(k/4),19,x(k/4),h-26,'#28374c');
+    text(g,`${90*k}°`,x(k/4),h-8,'#acbdd4','center');
+  }
+  line(g,x(0),y(0),x(1),y(0));
+  text(g,`±${Number(limit.toFixed(2))}`,5,14);
+  return {x,y};
+}
+function plotWave({i}){
+  const {g,w,h}=canvas('wave');
+  const {x,y}=degreeGrid(g,w,h,mode==='dq'?Math.SQRT2:1);
+  for(let k=0;k<3;k++)trace(g,180,u=>[x(u),y(currents(TAU*u)[k])],C[k]);
+  const u=scrub!==null?scrub/360:wrap(mode==='dq'?P*rotor:theta)/TAU;
+  line(g,x(u),19,x(u),h-26,'#fff',1,[4,3]);
+  i.forEach((v,k)=>dot(g,x(u),y(v),3.5,C[k]));
+}
+function plotGap({i,f}){
+  const {g,w,h}=canvas('gap');
+  const sum=$('source').value==='sum';
+  const {x,y}=degreeGrid(g,w,h,(mode==='dq'?Math.SQRT2:1)+(sum?1:0));
+  const pos=x(wrap(rotor)/TAU);
+  line(g,pos,19,pos,h-26,'#ff829a',1,[4,3]);
+  trace(g,300,u=>[x(u),y(bp(TAU*u))],'#ff829a',1.5);
+  trace(g,300,u=>[x(u),y(bs(f,TAU*u))],'#ffd166');
+  const k=num('phase');
+  if(k>=0){
+    const one=field(i,k);
+    trace(g,300,u=>[x(u),y(bs(one,TAU*u))],'#55dfa0',1.5);
+  }
+  if(sum)trace(g,300,u=>[x(u),y(bs(f,TAU*u)+bp(TAU*u))],'#49e1df',1.8);
+}
+function plotDQ({dq}){
+  const {g,w,h}=canvas('dqPlot');
+  const cx=w/2,cy=(h-25)/2,r=Math.min(w/2-31,cy-16);
+  if(r<=0)return;
+  const limit=mode==='dq'?Math.SQRT2:1;
+  dot(g,cx,cy,r/limit,'#354761',true);
+  arrow2(g,cx-r,cy,2*r,0,'#ff829a');
+  arrow2(g,cx,cy+r,0,-2*r,'#78aaff');
+  text(g,'+d',cx+r+6,cy+4,'#ff829a');
+  text(g,'+q',cx+7,cy-r+2,'#78aaff');
+  const dx=dq.d*r/limit,dy=-dq.q*r/limit;
+  line(g,cx+dx,cy+dy,cx+dx,cy,'#acbdd4',1,[3,3]);
+  line(g,cx+dx,cy+dy,cx,cy+dy,'#acbdd4',1,[3,3]);
+  arrow2(g,cx,cy,dx,dy,'#ffd166');
+  if(Math.hypot(dq.d,dq.q)>1e-8){
+    const d=Math.atan2(dq.q,dq.d),ar=.45*r;
+    g.beginPath();g.arc(cx,cy,ar,0,-d,d>0);g.strokeStyle='#ffd166';g.lineWidth=1.5;g.stroke();
+    text(g,'δ',cx+(ar+10)*Math.cos(d/2),cy-(ar+10)*Math.sin(d/2)+4,'#ffd166','center');
+  }
+  const span=Math.max(0,w/2-27),y=h-13;
+  line(g,cx-span,y,cx+span,y,'#354761',7);
+  line(g,cx,y-6,cx,y+6,'#fff');
+  if(mode!=='field')line(g,cx,y,cx+span*dq.q,y,'#49e1df',6);
+  $('dqText').textContent=`i_d = ${fmt(dq.d)} ｜ i_q = ${fmt(dq.q)} ｜ `+
+    (mode==='field'?t('locked'):`Tₑ = ${fmt(dq.q)}`);
+}
+function plotTorque({dq}){
+  const {g,w,h}=canvas('torque');
+  const dyn=mode==='dynamic',amp=mode==='dq'?Math.hypot(dq.d,dq.q):1;
+  const req=load+B*WS,bound=Math.max(1.15,amp+.15);
+  const upper=dyn?Math.max(bound,req+.15):bound;
+  const left=45,right=w-24,top=16,bottom=h-28;
+  const x=d=>left+(d+Math.PI)/TAU*(right-left);
+  const y=v=>bottom-(v+bound)/(upper+bound)*(bottom-top);
+  for(const d of [-180,-90,0,90,180]){
+    line(g,x(d*DEG),top,x(d*DEG),bottom);
+    text(g,`${d}°`,x(d*DEG),h-8,'#acbdd4','center');
+  }
+  for(const v of [-1,0,1]){
+    line(g,left,y(v),right,y(v));text(g,String(v),left-7,y(v)+4,'#acbdd4','right');
+  }
+  trace(g,240,u=>{const d=-Math.PI+TAU*u;return [x(d),y(amp*Math.sin(d))]},'#ffd166');
+  if(amp>1e-8)dot(g,x(Math.PI/2),y(amp),3,'#ffd166');
+  if(dyn){
+    line(g,left,y(req),right,y(req),'#ffab68',1.5,[5,4]);
+    if(req<1-1e-9)dot(g,x(Math.asin(req)),y(req),5.5,'#ffab68',true);
+  }
+  if(mode==='field'){$('torqueText').textContent=t('fixedRef');return}
+  if(amp<1e-8){$('torqueText').textContent=t('zero');return}
+  const d=Math.atan2(dq.q,dq.d);
+  line(g,x(d),y(0),x(d),y(dq.q),'#49e1df',1,[3,3]);
+  dot(g,x(d),y(dq.q),4.5,'#49e1df');
+  let s=`δ = ${angle(d)} ｜ Tₑ = ${fmt(dq.q)} ｜ Tₘₐₓ = ${fmt(amp)}`;
+  if(dyn){
+    s+=` ｜ ${t('need')} ${fmt(req)} ｜ `;
+    s+=req>1+1e-9?t('noSync'):req>=1-1e-9?t('limit'):
+      `${t('stable')} ${angle(Math.asin(req))}`;
+  }
+  $('torqueText').textContent=s;
+}
+function plotHistory(){
+  const {g,w,h}=canvas('history');
+  if(mode!=='dynamic'){
+    text(g,t('historyEmpty'),w/2,h/2,'#acbdd4','center');return;
+  }
+  const a=Math.max(0,time-20),b=Math.max(20,time),x=v=>43+(v-a)/(b-a)*(w-56);
+  const rows=[
+    [t('speed')+' ω/ωₛ',['w'],['#78aaff'],-.25,1.25,1],
+    [t('torqueRow'),['te','tl'],['#49e1df','#ffab68'],-1,1.4,0],
+    [t('angleRow')+' δ (°)',['a'],['#ffd166'],-180,180,0]
+  ];
+  const band=(h-20)/3;
+  rows.forEach(([label,keys,colors,lo,hi,ref],j)=>{
+    const top=j*band+20,bottom=(j+1)*band-4;
+    for(const s of history)for(const k of keys){lo=Math.min(lo,s[k]);hi=Math.max(hi,s[k])}
+    const y=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);
+    text(g,label,7,top-6);
+    text(g,fmt(hi,j===2?0:2),38,top+5,'#acbdd4','right');
+    text(g,fmt(lo,j===2?0:2),38,bottom,'#acbdd4','right');
+    line(g,x(a),y(ref),x(b),y(ref),'#354761',1,[4,3]);
+    g.save();g.beginPath();g.rect(x(a),top,x(b)-x(a),bottom-top+1);g.clip();
+    for(const m of marks)line(g,x(m),top,x(m),bottom,'#ffab68',1,[3,4]);
+    keys.forEach((key,k)=>{
+      g.strokeStyle=colors[k];g.lineWidth=1.6;g.beginPath();
+      let prev=null;
+      for(const s of history){
+        const sx=x(s.t),sy=y(s[key]);
+        if(!prev||(key==='a'&&Math.abs(s.a-prev.a)>180))g.moveTo(sx,sy);
+        else{
+          if(key==='tl')g.lineTo(sx,y(prev.tl));
+          g.lineTo(sx,sy);
+        }
+        prev=s;
+      }
+      g.stroke();
+    });
+    g.restore();
+  });
+  for(let k=0;k<=4;k++){
+    const s=a+(b-a)*k/4;text(g,`${s.toFixed(0)} s`,x(s),h-4,'#acbdd4','center');
+  }
+}
+function readout({i,f,dq}){
+  const shown=scrub!==null?scrub:Math.round(wrap(mode==='dq'?P*rotor:theta)/DEG);
+  $('theta').value=shown;$('thetaOut').textContent=`${shown}°`;
+  $('deltaOut').textContent=`${num('delta')}°`;
+  $('idOut').textContent=fmt(num('id'));$('iqOut').textContent=fmt(num('iq'));
+  $('loadOut').textContent=fmt(num('load'));$('explodeOut').textContent=`${num('explode')}%`;
+  const mag=Math.hypot(f.x,f.z);
+  $('readout').textContent=
+    `i_A ${fmt(i[0])} ｜ i_B ${fmt(i[1])} ｜ i_C ${fmt(i[2])} ｜ `+
+    `${t('n0')} ${angle(wrap(rotor))} ｜ ${t('bPhase')} `+
+    `${mag>1e-8?angle(wrap(Math.atan2(f.z,f.x))):t('angleNone')} ｜ ${t('bMag')} ${fmt(mag)}`+
+    (mode==='dynamic'?` ｜ ω/ωₛ ${fmt(omega/WS)} ｜ Tₑ ${fmt(dq.q)} ｜ T_L ${fmt(load)}`:'');
+}
+
+reset();translate();
+init3D().then(v=>motor=v).catch(()=>{
+  $('view').hidden=true;$('webglNote').hidden=false;
+  $('top').disabled=$('iso').disabled=true;
+});
+let last=performance.now(),lastPlot=-Infinity;
+function frame(now){
+  const dt=Math.max(0,Math.min(.05,(now-last)/1000));
+  last=now;
+  if(running)advance(dt);
+  const data=state();
+  motor?.draw(data);
+  if(now-lastPlot>=30){
+    plotWave(data);plotGap(data);plotDQ(data);plotHistory();plotTorque(data);readout(data);
+    lastPlot=now;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
