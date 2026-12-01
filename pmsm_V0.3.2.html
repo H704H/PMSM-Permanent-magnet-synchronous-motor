@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PMSM V3.2 · 电压驱动教学实验</title>
+<style>
+:root{color-scheme:dark;--bg:#10151f;--card:#192334;--ink:#edf4ff;--muted:#afc0d7;--line:#364861;--gold:#ffd166}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,sans-serif}
+header{padding:14px 16px 0}
+h1{font-size:clamp(20px,4vw,26px);margin:0}
+h2{font-size:16px;margin:0 0 8px}
+p{margin:6px 0}
+small,.muted{color:var(--muted)}
+main{display:grid;grid-template-columns:295px minmax(0,1fr);gap:12px;padding:12px 16px 20px;align-items:start}
+.card{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:12px}
+.stack{display:grid;gap:12px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.wide{grid-column:1/-1}
+.row,.legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:8px 0}
+.legend{font-size:12px}
+label.block{display:block;margin:9px 0}
+button,select,input{font:inherit}
+button,select{background:#293d59;color:inherit;border:1px solid #55708f;border-radius:6px;padding:5px 8px;max-width:100%}
+button,summary{cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.5}
+input[type=range]{display:block;width:100%;margin:4px 0}
+output,#status{color:var(--gold)}
+#readout,#power,output{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+details>summary{font-weight:600}
+details[open]>summary{margin-bottom:8px}
+#view{height:clamp(270px,43vh,440px);background:#0b111b;border-radius:7px;overflow:hidden}
+#view canvas{display:block;width:100%;height:100%;touch-action:none}
+canvas.plot{display:block;width:100%;height:172px;background:#0b111b;border-radius:6px}
+#gap,#anglePlot{height:230px}
+#plane{height:270px}
+[hidden]{display:none!important}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+@media(max-width:620px){.grid{grid-template-columns:1fr}main{padding-inline:8px}}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<header>
+  <h1>PMSM V3.2 · 电压驱动教学实验</h1>
+  <p class="muted">12 槽 / 8 极 · SPMSM / IPMSM · 四种教学场景，共用线性 d–q 电压驱动模型</p>
+</header>
+
+<main>
+  <aside class="card">
+    <h2>实验操作</h2>
+    <label class="block">实验模式
+      <select id="mode">
+        <option value="sync">同步关系观察</option>
+        <option value="field">三相电流与旋转磁场</option>
+        <option value="load">负载阶跃</option>
+        <option value="dq">d–q 电流与 MTPA</option>
+      </select>
+    </label>
+    <button id="preset">载入实验预设</button>
+    <p class="muted">切换实验只改变说明与图表。载入预设才会重设条件并复位。</p>
+    <hr>
+
+    <label class="block">电机类型
+      <select id="type">
+        <option value="sp">SPMSM · 表贴式</option>
+        <option value="ip" selected>IPMSM · 内嵌式</option>
+      </select>
+    </label>
+    <p id="params" class="muted"></p>
+    <div class="row">
+      <button id="play">运行</button>
+      <button id="step">单步 +10 ms</button>
+      <button id="reset">复位到静止</button>
+    </div>
+    <p id="status" role="status"></p>
+    <label class="block">播放速度
+      <select id="rate">
+        <option value="0.1">0.1×</option>
+        <option value="0.25" selected>0.25×</option>
+        <option value="1">1×</option>
+      </select>
+    </label>
+    <label class="block">机械状态
+      <select id="mechanics">
+        <option value="free">自由转动</option>
+        <option value="locked">锁转子</option>
+      </select>
+    </label>
+
+    <label class="block">电压激励
+      <select id="drive">
+        <option value="dq">固定 d–q 电压</option>
+        <option value="rot">定子旋转电压</option>
+      </select>
+    </label>
+    <div id="dqDrive">
+      <label class="block">d 轴电压：<output id="vdOut"></output> V
+        <input id="vd" type="range" min="-24" max="24" step=".1" value="0">
+      </label>
+      <label class="block">q 轴电压：<output id="vqOut"></output> V
+        <input id="vq" type="range" min="-24" max="24" step=".1" value="12">
+      </label>
+    </div>
+    <div id="rotDrive" hidden>
+      <label class="block">定子电压矢量幅值：<output id="ampOut"></output> V
+        <input id="amp" type="range" min="0" max="24" step=".1" value="6">
+      </label>
+      <label class="block">电频率：<output id="freqOut"></output> Hz
+        <input id="freq" type="range" min=".5" max="60" step=".5" value="8">
+      </label>
+      <label class="block">相序
+        <select id="sequence">
+          <option value="1">A–B–C</option>
+          <option value="-1">A–C–B</option>
+        </select>
+      </label>
+      <small>相序改变电压矢量的旋转方向，切换瞬间保持矢量相位连续。</small>
+    </div>
+    <small>电压滑块即时生效，范围不是逆变器限幅。更换电机或机械状态会复位。</small>
+
+    <details id="loadControls">
+      <summary>外部负载</summary>
+      <label class="block">负载类型
+        <select id="loadType">
+          <option value="constant">恒转矩</option>
+          <option value="pump">离心泵平方律</option>
+        </select>
+      </label>
+      <label class="block"><span id="loadLabel"></span>：<output id="loadOut"></output> N·m
+        <input id="load" type="range" min="0" max="4" step=".05" value="1.5">
+      </label>
+      <button id="applyLoad">施加负载阶跃</button>
+      <p id="loadHelp" class="muted"></p>
+    </details>
+
+    <hr>
+    <h2>3D 展示</h2>
+    <label class="block">分解程度：<output id="explodeOut"></output>%
+      <input id="explode" type="range" min="0" max="100" step="1" value="0">
+    </label>
+    <label class="block">部件聚焦
+      <select id="focus">
+        <option value="all">全体</option>
+        <option value="stator">定子</option>
+        <option value="winding">绕组</option>
+        <option value="rotor">转子铁芯与轴</option>
+        <option value="magnet">永磁体</option>
+      </select>
+    </label>
+    <p id="partInfo" class="muted"></p>
+    <div class="row">
+      <button id="top" disabled>轴向端视</button>
+      <button id="iso" disabled>斜视</button>
+    </div>
+    <label class="block"><input id="showAxes" type="checkbox" checked> 显示转子 +d / +q 轴</label>
+    <label class="block"><input id="showI" type="checkbox" checked> 显示绕组电流箭头</label>
+    <label class="block">气隙箭头
+      <select id="gapSource">
+        <option value="stator">定子电流基波</option>
+        <option value="pm">永磁基波</option>
+        <option value="sum">示意合成</option>
+        <option value="off">不显示</option>
+      </select>
+    </label>
+  </aside>
+
+  <section class="stack">
+    <section class="card">
+      <h2 id="lessonTitle"></h2>
+      <p id="lessonHint"></p>
+    </section>
+
+    <section class="card">
+      <h2>电机结构与实时状态</h2>
+      <div id="view"></div>
+      <p id="webgl" class="muted" hidden>3D 未加载，请检查网络或 WebGL。二维实验仍可使用。</p>
+      <p id="modelHelp" class="muted"></p>
+      <p id="readout" aria-label="实时状态"></p>
+    </section>
+
+    <section id="spaceSection" class="grid">
+      <section class="card wide">
+        <h2>气隙基波展开 · 横轴为机械角</h2>
+        <canvas id="gap" class="plot" aria-label="气隙基波机械角展开"></canvas>
+        <div class="legend">
+          <span style="color:#ffd166">● 定子</span>
+          <span style="color:#ff829a">● 永磁</span>
+          <span style="color:#49e1df">● 合成</span>
+          <span style="color:#55dfa0">● 选定相</span>
+        </div>
+        <div class="row">
+          <label>单相贡献
+            <select id="gapPhase">
+              <option value="-1">关闭</option><option value="0">A</option>
+              <option value="1">B</option><option value="2">C</option>
+            </select>
+          </label>
+          <label><input id="gapSum" type="checkbox"> 显示合成曲线</label>
+        </div>
+        <small>粉色虚线标记转子 +d 轴。定子以 15 A 为显示参考，永磁波峰值取 1；不是以特斯拉计量的磁通密度。</small>
+      </section>
+      <section id="fieldPhase" class="card wide" hidden>
+        <h2>三相电流 · 最近 0.15 s</h2>
+        <canvas id="phaseMain" class="plot" aria-label="三相电流时域波形"></canvas>
+        <div id="phaseMainLegend" class="legend"></div>
+      </section>
+    </section>
+
+    <section id="dqSection" class="grid" hidden>
+      <section class="card">
+        <h2>d–q 电流平面 · 等转矩线</h2>
+        <canvas id="plane" class="plot" aria-label="电流平面、参考圆、实时点和 MTPA 点"></canvas>
+        <label class="block">参考电流圆：<output id="irefOut"></output> A
+          <input id="iref" type="range" min="1" max="80" step="1" value="20">
+        </label>
+        <p id="planeText"></p>
+        <small>灰线：等转矩；黄：实时电流；绿圈：同电流幅值下最大正转矩点。参考圆不限制实时电流。</small>
+      </section>
+      <section class="card">
+        <h2>转矩–角度曲线 · 理论扫描</h2>
+        <canvas id="anglePlot" class="plot" aria-label="理论扫描的永磁、磁阻和总转矩"></canvas>
+        <div class="legend">
+          <span style="color:#49e1df">● 总转矩</span>
+          <span style="color:#ff829a">● 永磁</span>
+          <span style="color:#55dfa0">● 磁阻</span>
+        </div>
+        <label class="block">理论扫描电流幅值：<output id="scanIOut"></output> A
+          <input id="scanI" type="range" min="0" max="80" step=".5" value="20">
+        </label>
+        <p id="angleText"></p>
+        <small>横轴是电流矢量相对转子 +d 轴的电角。扫描幅值独立于实时电流，不作为控制指令。</small>
+      </section>
+    </section>
+
+    <details id="wavePanel" class="card">
+      <summary>完整时域波形与功率平衡</summary>
+      <div class="grid">
+        <section class="card">
+          <h2>机械转速（rpm）</h2>
+          <canvas id="speed" class="plot" aria-label="机械转速"></canvas>
+          <div id="speedLegend" class="legend"></div>
+        </section>
+        <section class="card">
+          <h2>转矩分量与外部负载（N·m）</h2>
+          <canvas id="torque" class="plot" aria-label="电磁、永磁、磁阻和外部负载转矩"></canvas>
+          <div id="torqueLegend" class="legend"></div>
+        </section>
+        <section class="card">
+          <h2>d–q 输入电压（V）</h2>
+          <canvas id="voltage" class="plot" aria-label="d–q 输入电压"></canvas>
+          <div id="voltageLegend" class="legend"></div>
+        </section>
+        <section class="card">
+          <h2>d–q 电流（A）</h2>
+          <canvas id="current" class="plot" aria-label="d–q 电流"></canvas>
+          <div id="currentLegend" class="legend"></div>
+        </section>
+        <section class="card">
+          <h2>三相电流（A）</h2>
+          <canvas id="phase" class="plot" aria-label="三相电流"></canvas>
+          <div id="phaseLegend" class="legend"></div>
+          <small>最近 0.15 s；其余时域图为最近 5 s。橙色虚线标记负载施加时刻。</small>
+        </section>
+        <section class="card">
+          <h2>d–q 磁链（Wb）</h2>
+          <canvas id="flux" class="plot" aria-label="d–q 磁链"></canvas>
+          <div id="fluxLegend" class="legend"></div>
+        </section>
+        <section class="card wide">
+          <h2>瞬时功率平衡（W）</h2>
+          <p id="power"></p>
+          <p class="muted">输入电功率 = 铜耗 + 电感储能变化率 + 电磁转换功率。自由转动时，转换功率 = 转子动能变化率 + 外负载功率 + 粘性阻尼损耗。残差检查方程与符号，不衡量积分误差。</p>
+        </section>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary>模型边界</summary>
+      <p class="muted">采用幅值不变的 Clarke/Park 变换，零序为零；d–q 电流为峰值制。电感和永磁磁链取常数，不模拟饱和、铁耗、温升、逆变器、闭环控制或弱磁控制。12 齿／8 极及 A/B/C 周期着色仅为基波示意，不是实际绕组接线表。气隙箭头不表示局部磁场或磁力线。</p>
+    </details>
+  </section>
+</main>
+
+<script type="module">
+const $=id=>document.getElementById(id);
+const num=id=>Number($(id).value);
+const TAU=2*Math.PI, DEG=Math.PI/180, P=4, N=12, POLES=8;
+const RS=.35, PSI=.055, J=.0025, B=.0015, K=1.5*P;
+const DT=.0001, STEP=100, SAMPLE=5;
+const WINDOW=5, PHASE_WINDOW=.15, CAP=14000;
+const PUMP_RPM=500, PUMP_W=PUMP_RPM*TAU/60, GAP_REF=15;
+const MOTOR={
+  sp:{Ld:.0026,Lq:.0026,name:'表贴式'},
+  ip:{Ld:.0018,Lq:.0034,name:'内嵌式'}
+};
+const C={
+  d:'#ff829a',q:'#78aaff',a:'#ff6b6b',b:'#55dfa0',c:'#78aaff',
+  te:'#49e1df',pm:'#ff829a',rel:'#55dfa0',tl:'#ffab68',
+  gold:'#ffd166',grid:'#34455d',muted:'#afc0d7'
+};
+const ABC=[C.a,C.b,C.c];
+const LESSON={
+  sync:{
+    title:'同步关系观察',
+    hint:'载入预设后，以慢速播放从静止起动。观察转子 +d 轴、定子电流基波和电角／机械角的关系。稳态下若 d–q 电流近似恒定，定子电流基波与转子的相对电角也近似恒定。这不是外加固定频率的同步捕获实验。',
+    preset:{mechanics:'free',drive:'dq',vd:0,vq:12,rate:.25,load:0}
+  },
+  field:{
+    title:'三相电流与旋转磁场',
+    hint:'载入预设后，先在锁转子、固定 d–q 电压下观察电流建立：气隙基波会变化，但不会持续旋转。再把激励改为「定子旋转电压」，运行并比较 A–B–C 和 A–C–B。单相贡献图只分解基波，不会断开任何相。',
+    preset:{mechanics:'locked',drive:'dq',vd:0,vq:6,rate:.25,load:0}
+  },
+  load:{
+    title:'负载阶跃',
+    hint:'载入预设后先运行，等速度和电流接近稳态，再按「施加负载阶跃」。对比转速、电磁转矩、外负载和功率。可重新载入预设，再切换为离心泵重复实验；不要用旧版固定频率模型的脱调判据判断本实验。',
+    preset:{mechanics:'free',drive:'dq',vd:0,vq:12,rate:1,load:1.5}
+  },
+  dq:{
+    title:'d–q 电流与 MTPA',
+    hint:'载入预设后，用锁转子和固定 d–q 电压建立易比较的工作点。尝试逐渐减小 d 轴电压，观察实时点与同幅值 MTPA 点的关系。参考圆和理论扫描都不控制电机。比较两种电机时，更换类型会复位。',
+    preset:{mechanics:'locked',drive:'dq',vd:-2,vq:6,rate:.25,load:0}
+  }
+};
+const wrap=a=>((a%TAU)+TAU)%TAU;
+const fmt=(v,n=2)=>(Math.abs(v)<.5*10**(-n)?0:v).toFixed(n);
+const set=(id,value)=>{$(id).value=String(value)};
+let type=$('type').value,locked=false,loadKind='constant',appliedLoad=0;
+let running=false,fatal=false,dirty=true,motor=null;
+let ticks=0,carry=0,jumpTick=-1;
+// 状态：d 电流、q 电流、机械角速度、机械角、定子激励电角。
+let y=[0,0,0,0,0];
+let drive=readDrive();
+const history=new Array(CAP);
+let head=0,count=0,marks=[];
+
+function readDrive(){
+  return {
+    kind:$('drive').value,vd:num('vd'),vq:num('vq'),
+    amp:num('amp'),freq:num('freq'),seq:num('sequence')
+  };
+}
+function inputAt(s,d=drive){
+  if(d.kind==='dq')return {vd:d.vd,vq:d.vq};
+  const a=s[4]-P*s[3];
+  return {vd:d.amp*Math.cos(a),vq:d.amp*Math.sin(a)};
+}
+function externalTorque(w){
+  if(loadKind==='constant')return appliedLoad;
+  const u=w/PUMP_W;
+  return appliedLoad*u*Math.abs(u);
+}
+function torqueOf(id,iq,m=MOTOR[type]){
+  const pm=K*PSI*iq,rel=K*(m.Ld-m.Lq)*id*iq;
+  return {pm,rel,te:pm+rel};
+}
+function evaluate(s,d=drive){
+  const [id,iq,w,theta]=s,u=inputAt(s,d);
+  const {Ld,Lq}=MOTOR[type],we=P*w;
+  const fd=PSI+Ld*id,fq=Lq*iq;
+  const tr=torqueOf(id,iq);
+  const tl=externalTorque(w),damping=B*w;
+  const did=(u.vd-RS*id+we*fq)/Ld;
+  const diq=(u.vq-RS*iq-we*fd)/Lq;
+  const dw=locked?0:(tr.te-tl-damping)/J;
+  const da=d.kind==='rot'?d.seq*TAU*d.freq:0;
+  return {id,iq,w,theta,...u,fd,fq,Ld,Lq,...tr,tl,damping,
+    deriv:[did,diq,dw,locked?0:w,da]};
+}
+function rk4(s,d){
+  const plus=(k,h)=>s.map((v,i)=>v+h*k[i]);
+  const a=evaluate(s,d).deriv;
+  const b=evaluate(plus(a,DT/2),d).deriv;
+  const c=evaluate(plus(b,DT/2),d).deriv;
+  const e=evaluate(plus(c,DT),d).deriv;
+  const next=s.map((v,i)=>v+DT*(a[i]+2*b[i]+2*c[i]+e[i])/6);
+  next[3]=wrap(next[3]);next[4]=wrap(next[4]);
+  return next;
+}
+function currents(s){
+  const [id,iq,,theta]=s,a=P*theta;
+  const c=Math.cos(a),sn=Math.sin(a);
+  const alpha=id*c-iq*sn,beta=id*sn+iq*c,h=Math.sqrt(3)*beta/2;
+  return {alpha,beta,abc:[alpha,-alpha/2+h,-alpha/2-h]};
+}
+function sample(){
+  const q=evaluate(y),[ia,ib,ic]=currents(y).abc;
+  return {t:ticks*DT,vd:q.vd,vq:q.vq,id:q.id,iq:q.iq,ia,ib,ic,
+    fd:q.fd,fq:q.fq,rpm:q.w*60/TAU,te:q.te,pm:q.pm,rel:q.rel,tl:q.tl};
+}
+function record(replace=false){
+  const s=sample(),last=(head-1+CAP)%CAP;
+  if(replace&&count&&history[last].t===s.t){history[last]=s;return}
+  history[head]=s;head=(head+1)%CAP;count=Math.min(count+1,CAP);
+}
+function changeInput(update){
+  // 一个仿真时刻只保留跳变前和最终值。
+  if(jumpTick!==ticks)record(true);
+  update();
+  record(jumpTick===ticks);
+  jumpTick=ticks;dirty=true;
+}
+function samples(){
+  const out=[];
+  for(let i=0;i<count;i++)out.push(history[(head-count+i+CAP)%CAP]);
+  if(!out.length||out[out.length-1].t<ticks*DT)out.push(sample());
+  return out;
+}
+function advance(n){
+  const d=drive;
+  for(let i=0;i<n;i++){
+    const next=rk4(y,d);
+    if(!next.every(Number.isFinite)||
+       Math.max(Math.abs(next[0]),Math.abs(next[1]))>1000||
+       Math.abs(next[2])>5000){
+      running=false;fatal=true;carry=0;
+      $('status').textContent='状态超出教学仿真范围，已停机。请复位。';
+      syncUI();break;
+    }
+    y=next;ticks++;
+    if(ticks%SAMPLE===0)record();
+  }
+  const cutoff=ticks*DT-WINDOW-.1;
+  while(marks.length&&marks[0]<cutoff)marks.shift();
+  dirty=true;
+}
+function reset(message='已复位：转子静止，外部负载为 0，保留激励设置。'){
+  running=false;fatal=false;carry=0;ticks=0;jumpTick=-1;
+  head=0;count=0;marks=[];appliedLoad=0;
+  type=$('type').value;
+  locked=$('mechanics').value==='locked';
+  loadKind=$('loadType').value;
+  drive=readDrive();
+  y=[0,0,0,0,0];
+  record();
+  motor?.setType();
+  $('status').textContent=message;
+  syncUI();
+}
+function setMode(){
+  const mode=$('mode').value,l=LESSON[mode];
+  $('lessonTitle').textContent=l.title;
+  $('lessonHint').textContent=l.hint;
+  $('spaceSection').hidden=mode!=='sync'&&mode!=='field';
+  $('fieldPhase').hidden=mode!=='field';
+  $('dqSection').hidden=mode!=='dq';
+  $('wavePanel').open=mode==='load';
+  $('loadControls').open=mode==='load';
+  dirty=true;
+}
+function loadPreset(){
+  const l=LESSON[$('mode').value];
+  for(const [id,value] of Object.entries(l.preset))set(id,value);
+  set('loadType','constant');
+  set('amp',6);set('freq',8);set('sequence',1);
+  reset(`已载入「${l.title}」预设。点击运行或单步。`);
+}
+function syncUI(){
+  const m=MOTOR[type];
+  $('params').textContent=`${m.name} · p=${P} · Rₛ=${RS} Ω · ψₘ=${PSI} Wb · `+
+    `Lᵈ=${fmt(m.Ld*1000,1)} mH · Lᑫ=${fmt(m.Lq*1000,1)} mH · `+
+    `J=${J} kg·m² · B=${B} N·m·s/rad`;
+  $('play').textContent=running?'暂停':'运行';
+  $('play').disabled=$('step').disabled=fatal;
+  $('dqDrive').hidden=drive.kind!=='dq';
+  $('rotDrive').hidden=drive.kind!=='rot';
+  const pendingPump=$('loadType').value==='pump';
+  $('loadLabel').textContent=pendingPump?`待施加的 ${PUMP_RPM} rpm 泵转矩`:'待施加的恒转矩';
+  $('loadHelp').textContent=(pendingPump
+    ?'泵负载随速度比的平方变化，反转时方向反向。'
+    :'恒转矩方向固定，零速时也可能推动转子反向起动。')+
+    ` 当前已施加：${loadKind==='pump'?'泵参考值':'恒转矩'} ${fmt(appliedLoad)} N·m。切换选项后需重新施加。`;
+  $('modelHelp').textContent=(type==='ip'
+    ?'IPMSM：矩形永磁体内嵌在转子槽孔中，外侧留有铁桥。'
+    :'SPMSM：扇形永磁体贴在转子铁芯外缘。')+
+    ' 红蓝表示交替磁极；粉色 +d 沿基准 N 极，蓝色 +q 超前 22.5° 机械角。';
+  $('partInfo').textContent={
+    all:'分解与聚焦只改变显示。',
+    stator:'12 个定子齿与转子外包络之间留有气隙。',
+    winding:'同相绕组按机械角 90° 周期重复；箭头随实时相电流换向。',
+    rotor:type==='ip'?'内嵌槽孔沿轴向示意贯穿，外圆与槽之间保留铁桥。':'转轴与表贴磁体内侧的转子铁芯。',
+    magnet:type==='ip'?'8 块切向内嵌磁体。':'8 片扇形表贴磁体。'
+  }[$('focus').value];
+  for(const [id,n] of [['vd',1],['vq',1],['amp',1],['freq',1],['load',2],['explode',0],['iref',0],['scanI',1]]){
+    $(id+'Out').textContent=fmt(num(id),n);
+  }
+  dirty=true;
+}
+
+$('mode').onchange=setMode;
+$('preset').onclick=loadPreset;
+$('reset').onclick=()=>reset();
+$('type').onchange=$('mechanics').onchange=()=>reset();
+$('play').onclick=()=>{
+  if(fatal)return;
+  running=!running;carry=0;
+  $('status').textContent=running?'运行中':'已暂停';
+  syncUI();
+};
+$('step').onclick=()=>{
+  if(fatal)return;
+  running=false;carry=0;
+  $('status').textContent='单步推进 10 ms';
+  advance(STEP);syncUI();
+};
+$('rate').onchange=()=>{carry=0};
+$('loadType').onchange=syncUI;
+$('applyLoad').onclick=()=>{
+  changeInput(()=>{
+    loadKind=$('loadType').value;
+    appliedLoad=num('load');
+  });
+  const t=ticks*DT;
+  if(marks[marks.length-1]!==t)marks.push(t);
+  $('status').textContent=`已在 t=${fmt(t,3)} s 施加负载。`;
+  syncUI();
+};
+function updateDrive(){
+  changeInput(()=>{drive=readDrive()});
+  syncUI();
+}
+$('drive').onchange=$('sequence').onchange=updateDrive;
+for(const id of ['vd','vq','amp','freq'])$(id).oninput=updateDrive;
+for(const id of ['load','explode','iref','scanI'])$(id).oninput=syncUI;
+$('focus').onchange=()=>{motor?.setFocus();syncUI()};
+for(const id of ['showAxes','showI','gapSource','gapPhase','gapSum']){
+  $(id).onchange=()=>{dirty=true};
+}
+$('wavePanel').addEventListener('toggle',()=>{dirty=true});
+addEventListener('resize',()=>{dirty=true});
+
+// ---------- 共用绘图 ----------
+function canvas(id){
+  const el=$(id),w=el.clientWidth,h=el.clientHeight;
+  if(w<100||h<70)return null;
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
+  if(el.width!==cw||el.height!==ch){el.width=cw;el.height=ch}
+  const g=el.getContext('2d');
+  if(!g)return null;
+  g.setTransform(dpr,0,0,dpr,0,0);
+  g.clearRect(0,0,w,h);
+  g.font='11px system-ui,sans-serif';
+  return {g,w,h};
+}
+function line(g,x,y,X,Y,color=C.grid,width=1){
+  g.strokeStyle=color;g.lineWidth=width;
+  g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.stroke();
+}
+function label(g,value,x,y,align='left',color=C.muted){
+  g.textAlign=align;g.fillStyle=color;g.fillText(String(value),x,y);
+}
+function dot(g,x,y,r,color,hollow=false){
+  g.beginPath();g.arc(x,y,r,0,TAU);
+  if(hollow){g.strokeStyle=color;g.lineWidth=1.8;g.stroke()}
+  else{g.fillStyle=color;g.fill()}
+}
+function trace(g,n,point,color,width=1.5){
+  g.strokeStyle=color;g.lineWidth=width;g.beginPath();
+  let pen=false;
+  for(let k=0;k<=n;k++){
+    const p=point(k/n);
+    if(!p){pen=false;continue}
+    if(pen)g.lineTo(p[0],p[1]);else g.moveTo(p[0],p[1]);
+    pen=true;
+  }
+  g.stroke();
+}
+function graph(ctx,x0,x1,lim,ticksX,left=52){
+  const {g,w,h}=ctx,right=w-23,top=13,bottom=h-25;
+  const x=v=>left+(right-left)*(v-x0)/(x1-x0);
+  const py=v=>(top+bottom)/2-(bottom-top)*v/(2*lim);
+  for(const [v,t] of ticksX){
+    line(g,x(v),top,x(v),bottom);
+    label(g,t,x(v),bottom+17,'center');
+  }
+  for(const v of [-lim,0,lim]){
+    line(g,left,py(v),right,py(v),v===0?'#4a617e':C.grid);
+    label(g,Number(v.toPrecision(3)),left-5,py(v)+4,'right');
+  }
+  return {x,py,left,right,top,bottom};
+}
+function niceLimit(max){
+  const m=10**Math.floor(Math.log10(max));
+  return Math.ceil(2*max*1.08/m)*m/2;
+}
+
+const PHASE=[['ia','iA',C.a],['ib','iB',C.b],['ic','iC',C.c]];
+const charts=[
+  {id:'speed',floor:10,series:[['rpm','转速',C.gold]]},
+  {id:'torque',floor:.25,series:[['te','电磁',C.te],['pm','永磁',C.pm],['rel','磁阻',C.rel],['tl','外负载',C.tl]]},
+  {id:'voltage',floor:1,series:[['vd','vᵈ',C.d],['vq','vᑫ',C.q]]},
+  {id:'current',floor:1,series:[['id','iᵈ',C.d],['iq','iᑫ',C.q]]},
+  {id:'phase',floor:1,span:PHASE_WINDOW,series:PHASE},
+  {id:'flux',floor:.01,series:[['fd','λᵈ',C.d],['fq','λᑫ',C.q]]}
+];
+const fieldChart={id:'phaseMain',floor:1,span:PHASE_WINDOW,series:PHASE};
+for(const cfg of [...charts,fieldChart]){
+  for(const [,name,color] of cfg.series){
+    const span=document.createElement('span');
+    span.style.color=color;span.textContent=`● ${name}`;
+    $(cfg.id+'Legend').appendChild(span);
+  }
+}
+function plotTime(cfg,all){
+  const ctx=canvas(cfg.id);
+  if(!ctx)return;
+  const {g}=ctx,span=cfg.span??WINDOW,now=ticks*DT;
+  const start=Math.max(0,now-span),end=start+span;
+  let first=0;
+  while(first+1<all.length&&all[first+1].t<start)first++;
+  let max=cfg.floor;
+  for(let i=first;i<all.length;i++){
+    for(const [key] of cfg.series)max=Math.max(max,Math.abs(all[i][key]));
+  }
+  const ticksX=Array.from({length:5},(_,i)=>{
+    const t=start+span*i/4;
+    return [t,fmt(t,span<1?3:1)+' s'];
+  });
+  const {x,py,left,right,top,bottom}=graph(ctx,start,end,niceLimit(max),ticksX);
+  g.save();g.beginPath();g.rect(left,top,right-left+1,bottom-top+1);g.clip();
+  g.setLineDash([4,4]);
+  for(const t of marks){
+    if(t>=start&&t<=now)line(g,x(t),top,x(t),bottom,C.tl);
+  }
+  g.setLineDash([]);
+  for(const [key,,color] of cfg.series){
+    g.strokeStyle=color;g.lineWidth=1.45;g.beginPath();
+    for(let i=first;i<all.length;i++){
+      const s=all[i];
+      if(i===first)g.moveTo(x(s.t),py(s[key]));
+      else g.lineTo(x(s.t),py(s[key]));
+    }
+    g.stroke();
+    const last=all[all.length-1];
+    if(last)dot(g,x(last.t),py(last[key]),2.4,color);
+  }
+  g.restore();
+}
+
+// ---------- 气隙空间基波 ----------
+function gapField(a,s,i,phase=-1){
+  const e=P*a;
+  const stator=(i.alpha*Math.cos(e)+i.beta*Math.sin(e))/GAP_REF;
+  const pm=Math.cos(P*(a-s[3]));
+  const single=phase<0?0:(2/3)*i.abc[phase]*Math.cos(e-phase*TAU/3)/GAP_REF;
+  return {stator,pm,sum:stator+pm,single};
+}
+function plotGap(){
+  const ctx=canvas('gap');
+  if(!ctx)return;
+  const {g}=ctx,i=currents(y),phase=num('gapPhase'),sum=$('gapSum').checked;
+  const amp=Math.hypot(i.alpha,i.beta)/GAP_REF;
+  const single=phase<0?0:Math.abs(i.abc[phase])*2/(3*GAP_REF);
+  const lim=niceLimit(Math.max(1,sum?amp+1:amp,single));
+  const ticksX=[0,90,180,270,360].map(v=>[v*DEG,`${v}°`]);
+  const {x,py,top,bottom}=graph(ctx,0,TAU,lim,ticksX,44);
+  g.save();g.setLineDash([3,4]);
+  line(g,x(y[3]),top,x(y[3]),bottom,C.pm);g.restore();
+  const series=[['stator',C.gold],['pm',C.pm]];
+  if(sum)series.push(['sum',C.te]);
+  if(phase>=0)series.push(['single',C.rel]);
+  for(const [key,color] of series){
+    trace(g,360,u=>{
+      const a=TAU*u;
+      return [x(a),py(gapField(a,y,i,phase)[key])];
+    },color,1.65);
+  }
+}
+
+// ---------- SI 单位的 d–q 教学分析 ----------
+function mtpa(I,m=MOTOR[type]){
+  const k=m.Lq-m.Ld;
+  const id=-2*k*I*I/(PSI+Math.hypot(PSI,Math.sqrt(8)*k*I));
+  const iq=Math.sqrt(Math.max(0,I*I-id*id));
+  return {id,iq,angle:Math.atan2(iq,id),...torqueOf(id,iq,m)};
+}
+function plotPlane(){
+  const ctx=canvas('plane');
+  if(!ctx)return;
+  const {g,w,h}=ctx,[id,iq]=y,m=MOTOR[type];
+  const I=Math.hypot(id,iq),opt=mtpa(I,m),ref=num('iref');
+  const lim=1.15*Math.max(I,ref,1),cx=w/2,cy=h/2;
+  const r=Math.min(w-38,h-38)/2,s=r/lim;
+  const x=v=>cx+s*v,py=v=>cy-s*v;
+  const bound=K*(PSI+Math.abs(m.Ld-m.Lq)*lim)*lim;
+  const mag=10**Math.floor(Math.log10(bound/4));
+  const step=Math.ceil(bound/(4*mag))*mag;
+  g.save();
+  g.beginPath();g.rect(cx-r,cy-r,2*r,2*r);g.clip();
+  for(let j=-4;j<=4;j++){
+    if(!j)continue;
+    const T=j*step;
+    let anchor=null;
+    trace(g,360,u=>{
+      const d=lim*(2*u-1),den=K*(PSI+(m.Ld-m.Lq)*d);
+      if(Math.abs(den)<1e-9)return null;
+      const q=T/den;
+      if(Math.abs(q)>lim)return null;
+      if(Math.abs(d)<.78*lim&&Math.abs(q)<.83*lim)anchor=[x(d),py(q)];
+      return [x(d),py(q)];
+    },'#64758c',1);
+    if(anchor)label(g,Number(T.toPrecision(2)),anchor[0],anchor[1]-3,'right');
+  }
+  dot(g,cx,cy,ref*s,'#8298b4',true);
+  line(g,cx-r,cy,cx+r,cy,C.d);
+  line(g,cx,cy-r,cx,cy+r,C.q);
+  if(I>1e-8){
+    line(g,cx,cy,x(id),py(iq),C.gold,2);
+    dot(g,x(opt.id),py(opt.iq),6,C.rel,true);
+  }
+  dot(g,x(id),py(iq),3.8,C.gold);
+  g.restore();
+  label(g,'+d (A)',cx+r,cy-5,'right',C.d);
+  label(g,'+q (A)',cx+5,cy-r-3,'left',C.q);
+  label(g,'等转矩：N·m',7,h-7);
+  $('planeText').textContent=`实时：(${fmt(id)}, ${fmt(iq)}) A，|i|=${fmt(I)} A，Tₑ=${fmt(torqueOf(id,iq,m).te,3)} N·m。`+
+    (I>1e-8?` 同幅值 MTPA：(${fmt(opt.id)}, ${fmt(opt.iq)}) A，${fmt(opt.te,3)} N·m。`:' 零电流时不标 MTPA 点。');
+}
+function plotAngle(){
+  const ctx=canvas('anglePlot');
+  if(!ctx)return;
+  const {g}=ctx,I=num('scanI'),opt=mtpa(I),m=MOTOR[type];
+  const max=Math.max(.2,K*(PSI*I+Math.abs(m.Ld-m.Lq)*I*I/2));
+  const ticksX=[-180,-90,0,90,180].map(v=>[v*DEG,`${v}°`]);
+  const {x,py}=graph(ctx,-Math.PI,Math.PI,niceLimit(max),ticksX);
+  for(const [key,color,width] of [['pm',C.pm,1.4],['rel',C.rel,1.4],['te',C.te,2]]){
+    trace(g,360,u=>{
+      const a=(2*u-1)*Math.PI;
+      return [x(a),py(torqueOf(I*Math.cos(a),I*Math.sin(a),m)[key])];
+    },color,width);
+  }
+  if(I>0)dot(g,x(opt.angle),py(opt.te),5,C.rel,true);
+  $('angleText').textContent=I>0
+    ?`扫描峰值：${fmt(opt.te,3)} N·m @ ${fmt(opt.angle/DEG,1)}° 电角。纵轴单位：N·m。`
+    :'扫描电流为零，所有角度下转矩均为零。';
+}
+
+function readout(){
+  const q=evaluate(y),i=currents(y),[did,diq,dw]=q.deriv;
+  const I=Math.hypot(q.id,q.iq);
+  const relative=I>1e-8?`${fmt(Math.atan2(q.iq,q.id)/DEG,1)}°`:'未定义';
+  $('readout').textContent=
+    `t ${fmt(ticks*DT,3)} s · ${fmt(q.w*60/TAU,1)} rpm · `+
+    `机械角 ${fmt(q.theta/DEG,1)}° · 电角 ${fmt(wrap(P*q.theta)/DEG,1)}° · `+
+    `定子电流基波相对 +d：${relative}（电角） · `+
+    `vᵈ/vᑫ [${fmt(q.vd)}, ${fmt(q.vq)}] V · `+
+    `iᵈ/iᑫ [${fmt(q.id)}, ${fmt(q.iq)}] A · `+
+    `iABC [${i.abc.map(v=>fmt(v)).join(', ')}] A · `+
+    `λᵈ/λᑫ [${fmt(q.fd,4)}, ${fmt(q.fq,4)}] Wb · `+
+    `Tₑ ${fmt(q.te,3)} N·m · 外负载 ${fmt(q.tl,3)} N·m`+
+    (locked?` · 锁止反力矩 ${fmt(q.tl+q.damping-q.te,3)} N·m`:'');
+  const pin=1.5*(q.vd*q.id+q.vq*q.iq);
+  const copper=1.5*RS*(q.id*q.id+q.iq*q.iq);
+  const magnetic=1.5*(q.Ld*q.id*did+q.Lq*q.iq*diq);
+  const conv=q.te*q.w,kin=J*q.w*dw,ext=q.tl*q.w,loss=B*q.w*q.w;
+  const er=pin-copper-magnetic-conv,mr=conv-kin-ext-loss;
+  $('power').textContent=
+    `输入 ${fmt(pin)} · 铜耗 ${fmt(copper)} · 电感储能变化率 ${fmt(magnetic)} · `+
+    `电磁转换 ${fmt(conv)} · 动能变化率 ${fmt(kin)} · 外负载功率 ${fmt(ext)} · `+
+    `阻尼损耗 ${fmt(loss)} · 电气残差 ${er.toExponential(2)}`+
+    (locked?' · 锁止约束不做功':` · 机械残差 ${mr.toExponential(2)}`);
+}
+
+// ---------- 3D 结构和状态显示 ----------
+async function init3D(){
+  const T=await import('three');
+  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
+  const el=$('view'),scene=new T.Scene();
+  scene.background=new T.Color(0x0b111b);
+  const cam=new T.PerspectiveCamera(42,1,.1,100);
+  const renderer=new T.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+  el.appendChild(renderer.domElement);
+  let controls;
+  function pose(top){
+    controls?.dispose();
+    cam.up.set(0,top?0:1,top?-1:0);
+    cam.position.set(...(top?[0,15,0]:[9,9,10]));
+    cam.lookAt(0,0,0);
+    controls=new OrbitControls(cam,renderer.domElement);
+    controls.enableDamping=true;
+    controls.minDistance=5;controls.maxDistance=36;
+    controls.update();
+  }
+  pose(false);
+  $('top').onclick=()=>pose(true);$('iso').onclick=()=>pose(false);
+  function resize(){
+    const w=el.clientWidth,h=el.clientHeight;
+    if(!w||!h)return;
+    cam.aspect=w/h;cam.updateProjectionMatrix();renderer.setSize(w,h,false);
+  }
+  if(typeof ResizeObserver!=='undefined')new ResizeObserver(resize).observe(el);
+  else addEventListener('resize',resize);
+  resize();
+
+  scene.add(new T.HemisphereLight(0xe0efff,0x465570,2.2));
+  const light=new T.DirectionalLight(0xffffff,2);
+  light.position.set(5,8,6);scene.add(light);
+  const L=2.7,groups={};
+  for(const key of ['stator','winding','rotor','magnet']){
+    groups[key]=new T.Group();scene.add(groups[key]);
+  }
+  const radial=a=>new T.Vector3(Math.cos(a),0,Math.sin(a));
+  const mesh=(geo,color)=>new T.Mesh(geo,new T.MeshStandardMaterial({
+    color,roughness:.55,metalness:.22
+  }));
+  function extrude(shape){
+    const geo=new T.ExtrudeGeometry(shape,{depth:L,bevelEnabled:false,curveSegments:48});
+    geo.rotateX(-Math.PI/2);geo.translate(0,-L/2,0);
+    return geo;
+  }
+  function ring(ro,ri){
+    const s=new T.Shape(),hole=new T.Path();
+    s.absarc(0,0,ro,0,TAU,false);
+    hole.absarc(0,0,ri,0,TAU,true);
+    s.holes.push(hole);return s;
+  }
+
+  groups.stator.add(mesh(extrude(ring(3.55,3)),0x8396af));
+  groups.rotor.add(mesh(new T.CylinderGeometry(.4,.4,L+1.2,40),0xd3dfef));
+
+  const coils=[];
+  for(let k=0;k<N;k++){
+    const a=k*TAU/N,phase=k%3,pos=radial(a).multiplyScalar(2.80);
+    const tooth=mesh(new T.BoxGeometry(.58,L,.48),0x9aacc4);
+    tooth.position.copy(pos);tooth.rotation.y=-a;groups.stator.add(tooth);
+    const coil=new T.Group();
+    coil.position.copy(pos);coil.rotation.y=-a;groups.winding.add(coil);
+    const pts=[[-1.47,-.33],[1.47,-.33],[1.47,.33],[-1.47,.33]]
+      .map(([yy,z])=>new T.Vector3(0,yy,z));
+    const path=new T.CurvePath();
+    pts.forEach((v,j)=>path.add(new T.LineCurve3(v,pts[(j+1)%4])));
+    const wire=mesh(new T.TubeGeometry(path,48,.055,8,true),ABC[phase]);
+    wire.material.emissive.set(ABC[phase]);coil.add(wire);
+    const arrows=pts.map((v,j)=>{
+      const next=pts[(j+1)%4],dir=next.clone().sub(v).normalize();
+      const mid=v.clone().lerp(next,.5);mid.x+=.10;
+      const ar=new T.ArrowHelper(dir,mid,.1,ABC[phase]);
+      coil.add(ar);
+     return {ar,dir,neg:dir.clone().negate(),mid,max:j%2===0?1.25:.49};
+    });
+    coils.push({phase,wire,arrows});
+  }
+
+  const coreSP=mesh(extrude(ring(2,.4)),0x657992);
+  const ipShape=ring(2.35,.4),magSP=new T.Group(),magIP=new T.Group();
+  groups.rotor.add(coreSP);groups.magnet.add(magSP,magIP);
+  for(let k=0;k<POLES;k++){
+    const a=k*TAU/POLES,color=k%2?0x386bed:0xe6494d;
+    const half=.81*TAU/(2*POLES),s=new T.Shape();
+    s.absarc(0,0,2.35,-half,half,false);
+    s.absarc(0,0,2,half,-half,true);s.closePath();
+    const surface=mesh(extrude(s),color);
+    surface.rotation.y=-a;magSP.add(surface);
+
+    const r=1.79,dr=.17,ds=.53,slot=new T.Path();
+    [[r-dr,-ds],[r+dr,-ds],[r+dr,ds],[r-dr,ds]].forEach(([rr,ss],j)=>{
+      const x=rr*Math.cos(a)-ss*Math.sin(a);
+      const yy=-rr*Math.sin(a)-ss*Math.cos(a);
+      if(j)slot.lineTo(x,yy);else slot.moveTo(x,yy);
+    });
+    slot.closePath();ipShape.holes.push(slot);
+    const buried=mesh(new T.BoxGeometry(.26,L-.035,.92),color);
+    buried.position.copy(radial(a)).multiplyScalar(r);
+    buried.rotation.y=-a;magIP.add(buried);
+  }
+  const coreIP=mesh(extrude(ipShape),0x657992);
+  groups.rotor.add(coreIP);
+
+  const axes=new T.Group();scene.add(axes);
+  axes.add(new T.ArrowHelper(radial(0),new T.Vector3(),2.24,C.d,.22,.14));
+  axes.add(new T.ArrowHelper(radial(Math.PI/(2*P)),new T.Vector3(),2.24,C.q,.22,.14));
+
+  const outward=new T.Color(0xffd166),inward=new T.Color(0xbc8aff);
+  const gapArrows=Array.from({length:64},(_,k)=>{
+    const a=k*TAU/64,r=radial(a),ar=new T.ArrowHelper(r,new T.Vector3(),.1,0xffd166);
+    scene.add(ar);
+    return {a,r,neg:r.clone().negate(),ar};
+  });
+
+  function setType(){
+    coreSP.visible=magSP.visible=type==='sp';
+    coreIP.visible=magIP.visible=type==='ip';
+  }
+  function setFocus(){
+    const focus=$('focus').value;
+    for(const [key,group] of Object.entries(groups)){
+      const full=focus==='all'||focus===key;
+      group.traverse(o=>{
+        if(!o.isMesh||!o.material?.isMeshStandardMaterial)return;
+        o.material.transparent=!full;
+        o.material.opacity=full?1:.17;
+        o.material.depthWrite=full;
+        o.material.needsUpdate=true;
+      });
+    }
+  }
+  setType();setFocus();
+  $('top').disabled=$('iso').disabled=false;
+  return {setType,setFocus,draw(){
+    const e=num('explode')/100;
+    groups.stator.position.y=-4.8*e;
+    groups.winding.position.y=-2.3*e;
+    groups.rotor.position.y=2.3*e;
+    groups.magnet.position.y=4.8*e;
+    groups.rotor.rotation.y=groups.magnet.rotation.y=axes.rotation.y=-y[3];
+    axes.position.y=L/2+.27+groups.rotor.position.y;
+    axes.visible=$('showAxes').checked;
+
+    const i=currents(y),focus=$('focus').value;
+    const showI=$('showI').checked&&(focus==='all'||focus==='winding');
+    for(const {phase,wire,arrows} of coils){
+      const v=i.abc[phase],m=Math.min(1,Math.abs(v)/GAP_REF);
+      wire.material.emissiveIntensity=.65*m;
+      for(const {ar,dir,neg,mid,max} of arrows){
+        ar.visible=showI&&m>.025;
+        if(!ar.visible)continue;
+        const u=v>=0?dir:neg,len=max*m,head=Math.min(.18,len*.48);
+        ar.position.copy(mid).addScaledVector(u,-len/2);
+        ar.setDirection(u);
+        ar.setLength(len,head,Math.min(.13,head*.86));
+      }
+    }
+
+    const src=$('gapSource').value;
+    const yy=L/2+.20+(src==='pm'?groups.magnet.position.y:groups.stator.position.y);
+    for(const {a,r,neg,ar} of gapArrows){
+      const v=src==='off'?0:gapField(a,y,i)[src];
+      ar.visible=Math.abs(v)>.025;
+      if(!ar.visible)continue;
+      ar.position.set(r.x*2.44,yy,r.z*2.44);
+      ar.setDirection(v>=0?r:neg);
+      ar.setColor(v>=0?outward:inward);
+      const len=.16*Math.min(2,Math.abs(v));
+      ar.setLength(len,Math.min(.07,len*.57),Math.min(.056,len*.55));
+    }
+    controls.update();renderer.render(scene,cam);
+  }};
+}
+
+function disable3D(err){
+  console.warn('3D unavailable',err);
+  motor=null;$('view').hidden=true;$('webgl').hidden=false;
+  $('top').disabled=$('iso').disabled=true;
+}
+
+setMode();
+loadPreset();
+init3D().then(result=>{motor=result}).catch(disable3D);
+
+let last=performance.now(),lastPlot=-Infinity;
+function frame(now){
+  const elapsed=Math.min(.05,Math.max(0,(now-last)/1000));
+  last=now;
+  if(running){
+    carry+=elapsed*num('rate');
+    const n=Math.floor(carry/DT);
+    carry-=n*DT;
+    if(n)advance(n);
+  }
+  if(motor){
+    try{motor.draw()}catch(err){disable3D(err)}
+  }
+  if(dirty&&now-lastPlot>=40){
+    const mode=$('mode').value,showWaves=$('wavePanel').open;
+    if(mode==='sync'||mode==='field')plotGap();
+    if(mode==='dq'){plotPlane();plotAngle()}
+    if(showWaves||mode==='field'){
+      const all=samples();
+      if(mode==='field')plotTime(fieldChart,all);
+      if(showWaves)for(const cfg of charts)plotTime(cfg,all);
+    }
+    readout();
+    dirty=false;lastPlot=now;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
