@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>逆变电路互动实验室</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0b1220; --panel: #132035; --ink: #e6eef9;
+  --muted: #afbed2; --border: #364963; --blue: #55d6ff;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 system-ui, "Microsoft YaHei", "Yu Gothic", Meiryo, sans-serif;
+}
+main { max-width: 1100px; margin: auto; padding: 20px 14px; }
+header, nav, .controls, .legend { display: flex; flex-wrap: wrap; gap: 10px; }
+header { justify-content: space-between; align-items: flex-start; }
+nav, .controls { margin: 14px 0; }
+.controls { align-items: end; }
+h1, h2, h3 { line-height: 1.3; margin: 0 0 8px; }
+h2 { font-size: 1.35rem; }
+h3 { font-size: 1rem; margin: 14px 0 5px; }
+p { margin: 8px 0; }
+small, .muted { color: var(--muted); }
+button, select {
+  font: inherit; color: inherit; background: #1e304b;
+  border: 1px solid var(--border); border-radius: 7px; padding: 5px 9px;
+}
+button { cursor: pointer; }
+button[aria-current] { border-color: var(--blue); background: #17536e; }
+:disabled { opacity: .5; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+section { background: var(--panel); border: 1px solid var(--border); padding: clamp(10px, 3vw, 20px); border-radius: 12px; }
+label { display: grid; gap: 4px; min-width: 135px; max-width: 100%; font-size: .9rem; }
+select { max-width: 100%; }
+input[type=range] { width: 100%; margin: 0; accent-color: var(--blue); }
+#diagram, .plot { background: #0e192b; border-radius: 8px; }
+svg { display: block; width: 100%; height: auto; margin: auto; }
+.plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 335px), 1fr)); gap: 12px; }
+.legend { font-size: .87rem; margin: 8px 0; }
+.legend span { white-space: nowrap; }
+.cursor { margin: 12px 0; }
+output { display: block; margin: 10px 0; font-variant-numeric: tabular-nums; }
+.note { border-left: 3px solid var(--blue); padding-left: 10px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1 id="title"></h1><p id="intro" class="muted"></p></div>
+  <label for="language">语言 / 言語
+    <select id="language">
+      <option value="zh-CN" lang="zh-CN">简体中文</option>
+      <option value="ja" lang="ja">日本語</option>
+    </select>
+  </label>
+</header>
+<nav id="nav">
+  <button type="button" data-page="0"></button>
+  <button type="button" data-page="1"></button>
+  <button type="button" data-page="2"></button>
+</nav>
+<section id="lesson"></section>
+<p><small id="disclaimer"></small></p>
+</main>
+<script>
+"use strict";
+
+const strings = {
+  "zh-CN": {
+    title: "逆变电路互动实验室",
+    intro: "从 MOSFET 的控制特性，到半桥 PWM，再到三相逆变。",
+    nav: "课程导航",
+    tabs: ["① MOSFET", "② 半桥", "③ 三相两电平逆变器"],
+    headings: [
+      "① MOSFET：栅源电压如何控制电流",
+      "② 半桥：占空比与平均电压",
+      "③ 三相两电平逆变器"
+    ],
+    descriptions: [
+      "N 沟道 MOSFET 的源极接 0 V。改变栅源电压 VGS，观察漏极电流 ID 和漏源电压 VDS。实际工作点是器件输出特性与外部负载线的交点。",
+      "RL 负载接在桥臂输出 a 与分裂母线中点 O 之间。上管开通时输出 +Vdc/2，下管开通时输出 −Vdc/2。占空比决定周期平均电压。",
+      "三个桥臂连接对称星形 RL 负载（每相 8 Ω、20 mH），中性点 n 悬浮。线电压是两桥臂电压之差。A 相对比模式同步显示 vAB 与 iA。"
+    ],
+    diagram: ["NMOS 低边开关与串联电阻", "分裂母线半桥与 RL 负载", "三相逆变器与星形 RL 负载"],
+    guide: [
+      "先把 VGS 调到 2.5 V 附近，再慢慢调高。观察黄色工作点如何从负载线右下端向左上移动。最后固定 VGS 并改变电源电压：器件特性不变，负载线和工作点会变。",
+      "把占空比设为 50%，再提高电感，比较电流纹波。拖动游标越过电压跳变处，观察电流是否立即反向。",
+      "选择「A 相对比：vAB 与 iA」，把游标拖过电压跳变沿。vAB 是 A、B 之间的线电压，不是 A 相负载两端的 vAn；在本模型里，vAn − R·iA 决定 iA 的变化方向。"
+    ],
+    note: "动手试验：",
+    disclaimer: "教学模型，不代表实际器件规格。MOSFET 特性采用简化平方律，忽略亚阈值电流、沟道长度调制、温升和寄生参数。逆变器采用理想互补开关，不计算死区、二极管换流和开关损耗；半桥中点电位假定固定。",
+    gate: "栅源电压 VGS", supply: "直流电源 V1",
+    vdc: "直流母线电压 Vdc", duty: "占空比", fs: "开关频率", ind: "负载电感",
+    freq: "基波频率", mod: "调制度 m", ratio: "载波频率比 fc/f₁",
+    mode: "开关策略", spwm: "正弦 PWM", six: "六步模式",
+    view: "上方波形", control: "参考信号与载波", pole: "桥臂电压",
+    phase: "相电压", line: "线电压", compare: "波形对比模式",
+    all: "显示三相", a: "A 相对比：vAB 与 iA",
+    transfer: "转移特性：ID–VGS", output: "输出特性：ID–VDS",
+    fixed: "该图固定 VDS = 1 V；蓝点表示当前 VGS 在此测试条件下的电流，不是电路实际工作点。",
+    loadNote: "彩色细线为固定 VGS 的参考曲线，蓝色粗线为当前 VGS。白色虚线为负载线，黄点为实际工作点。",
+    rangeNote: "输出图聚焦 0–300 mA 的负载工作区；更大的器件电流不在图中。",
+    operating: "实际工作点", load: "100 Ω 负载线", selected: "当前 VGS",
+    threshold: "阈值", cutoff: "截止区", ohmic: "线性区（欧姆区）", saturation: "饱和区",
+    regionNote: "这里的「饱和区」指电流主要由 VGS 决定，不等于开关已充分导通。作为低损耗开关使用时，导通工作点通常希望落在线性区、且 VDS 较低。",
+    arrows: "绿色箭头表示负载电流方向；绿色 MOSFET 表示开通指令，不代表实际导通路径。",
+    mosArrows: "绿色箭头表示常规电流方向；绿色 MOSFET 表示模型中栅压已超过阈值。",
+    linkedO: "同名 O 端子相连", linkedLoad: "同名相端子相连 · 星形 RL 负载", neutral: "n（悬浮）",
+    cursor: "时间游标", play: "播放游标", pause: "暂停", time: "时间（ms）",
+    voltage: "半桥输出电压（V）", avg: "周期平均电压",
+    current: "负载电流（A）", aCurrent: "A 相电流 iA（A）", aLine: "A–B 线电压 vAB（V）",
+    polePlot: "桥臂电压（V，参考 DC−）", phasePlot: "相电压（V，参考 n）",
+    linePlot: "线电压（V）", controlPlot: "参考信号（归一化）",
+    carrier: "三角载波", ref: "相参考", gates: "上管开通指令"
+  },
+  ja: {
+    title: "インバータ回路実験室",
+    intro: "MOSFETの特性から、ハーフブリッジPWM、三相インバータまで学びます。",
+    nav: "学習ステップ",
+    tabs: ["① MOSFET", "② ハーフブリッジ", "③ 三相2レベルインバータ"],
+    headings: [
+      "① MOSFET：ゲート電圧で電流を制御する",
+      "② ハーフブリッジ：デューティ比と平均電圧",
+      "③ 三相2レベルインバータ"
+    ],
+    descriptions: [
+      "NチャネルMOSFETのソースを0 Vに接続します。ゲート・ソース間電圧 VGS を変え、ドレイン電流 ID とドレイン・ソース間電圧 VDS を確認します。動作点は出力特性と負荷線の交点です。",
+      "RL負荷は出力端子 a と分割母線の中点 O の間に接続します。上側オンで +Vdc/2、下側オンで −Vdc/2 となり、デューティ比によって周期平均電圧が決まります。",
+      "3つのアームに対称なスター結線RL負荷（各相 8 Ω、20 mH）を接続します。中性点 n は浮いています。線間電圧は2つのアームの出力差です。A相比較では vAB と iA を同期表示します。"
+    ],
+    diagram: ["NMOSのローサイドスイッチと直列抵抗", "分割母線ハーフブリッジとRL負荷", "三相インバータとスター結線RL負荷"],
+    guide: [
+      "VGS を2.5 V付近に設定し、少しずつ上げてください。黄色の動作点が負荷線の右下から左上へ移ります。次に VGS を固定して電源電圧を変えると、素子の特性は変わらず、負荷線と動作点が変わります。",
+      "デューティ比を50%に設定し、インダクタンスを上げて電流リプルを比較しましょう。電圧が反転する瞬間に電流の向きも変わるかを確認してください。",
+      "「A相比較：vAB と iA」を選び、カーソルを電圧の切り替え点付近に動かしてください。vAB はA–B間の線間電圧で、A相負荷の電圧 vAn とは異なります。このモデルでは vAn − R·iA が iA の増減を決めます。"
+    ],
+    note: "実験：",
+    disclaimer: "教育用モデルであり、実部品の仕様を示すものではありません。MOSFETには簡略化した二乗則を用い、しきい値以下の電流、チャネル長変調、温度上昇、寄生成分を無視します。インバータは理想的な相補スイッチで、デッドタイム、ダイオードの転流、スイッチング損失は計算しません。分割母線の中点電位は一定とします。",
+    gate: "ゲート・ソース間電圧 VGS", supply: "直流電源 V1",
+    vdc: "直流母線電圧 Vdc", duty: "デューティ比", fs: "スイッチング周波数", ind: "負荷インダクタンス",
+    freq: "基本波周波数", mod: "変調度 m", ratio: "キャリア周波数比 fc/f₁",
+    mode: "制御方式", spwm: "正弦波PWM", six: "6ステップ制御",
+    view: "上段の波形", control: "参照波とキャリア", pole: "アーム出力電圧",
+    phase: "相電圧", line: "線間電圧", compare: "波形の比較モード",
+    all: "三相すべて", a: "A相比較：vAB と iA",
+    transfer: "伝達特性：ID–VGS", output: "出力特性：ID–VDS",
+    fixed: "VDS = 1 Vで固定した特性です。青い点はこの測定条件での電流で、回路の実際の動作点ではありません。",
+    loadNote: "細い色線は各 VGS の参考曲線、青い太線は現在の VGS です。白い破線は負荷線、黄色の点は実際の動作点です。",
+    rangeNote: "出力特性は負荷の動作範囲を見やすくするため、0～300 mAに拡大しています。",
+    operating: "動作点", load: "100 Ωの負荷線", selected: "現在の VGS",
+    threshold: "しきい値", cutoff: "カットオフ領域", ohmic: "線形領域（オーミック領域）", saturation: "飽和領域",
+    regionNote: "ここでの「飽和領域」は電流が主に VGS で決まる領域で、スイッチが十分にオンした状態とは異なります。低損失のスイッチとして使うときは、通常、VDS の小さい線形領域で動作させます。",
+    arrows: "緑の矢印は負荷電流の向き、緑のMOSFETはオン指令です。素子内部の導通経路は示しません。",
+    mosArrows: "緑の矢印は電流の向き、緑のMOSFETはモデルのしきい値を超えた状態を示します。",
+    linkedO: "同名の O 端子を接続", linkedLoad: "同名の相端子を接続 · スター結線RL負荷", neutral: "n（浮遊）",
+    cursor: "時間カーソル", play: "カーソルを再生", pause: "一時停止", time: "時間（ms）",
+    voltage: "ハーフブリッジ出力電圧（V）", avg: "周期平均電圧",
+    current: "負荷電流（A）", aCurrent: "A相電流 iA（A）", aLine: "A–B間の線間電圧 vAB（V）",
+    polePlot: "アーム出力電圧（V、DC−基準）", phasePlot: "相電圧（V、n基準）",
+    linePlot: "線間電圧（V）", controlPlot: "参照波（正規化）",
+    carrier: "三角波キャリア", ref: "相の参照波", gates: "上側オン指令"
+  }
+};
+
+const $ = id => document.getElementById(id);
+const ink = "#e6eef9", wire = "#aabbd0", blue = "#55d6ff";
+const green = "#84ed9c", yellow = "#ffd166", pink = "#ff82b2";
+const colors = [blue, yellow, pink];
+const PH = ["A", "B", "C"];
+const TAU = Math.PI * 2;
+const fmt = (v, n = 2) => (Math.abs(v) < 0.5 * 10 ** -n ? 0 : v).toFixed(n);
+const frac = x => x - Math.floor(x);
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const esc = x => String(x).replace(/[&<>"']/g, c => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+));
+
+const states = [
+  { gate: 4, supply: 12 },
+  { vdc: 80, duty: 65, fs: 800, ind: 30, cursor: 240 },
+  { vdc: 120, freq: 50, mod: .8, ratio: 21, mode: "spwm", view: "line", compare: "all", cursor: 240 }
+];
+
+let lang = "zh-CN", page = 0, model = null, running = false, frame = 0;
+try { if (localStorage.getItem("inverter-language") === "ja") lang = "ja"; } catch {}
+const t = () => strings[lang];
+
+function slider(id, min, max, step, unit = "") {
+  return `<label for="${id}"><span>${esc(t()[id])}：<b id="${id}Value"></b></span>
+    <input id="${id}" type="range" min="${min}" max="${max}" step="${step}"
+      value="${states[page][id]}" data-unit="${unit}"></label>`;
+}
+
+function select(id, options) {
+  return `<label for="${id}">${esc(t()[id])}<select id="${id}">
+    ${options.map(v => `<option value="${v}"${states[page][id] === v ? " selected" : ""}>${esc(t()[v])}</option>`).join("")}
+  </select></label>`;
+}
+
+function render() {
+  const l = t();
+  document.documentElement.lang = lang;
+  document.title = l.title;
+  $("title").textContent = l.title;
+  $("intro").textContent = l.intro;
+  $("disclaimer").textContent = l.disclaimer;
+  $("language").value = lang;
+  $("nav").setAttribute("aria-label", l.nav);
+  document.querySelectorAll("nav button").forEach((b, j) => {
+    b.textContent = l.tabs[j];
+    if (j === page) b.setAttribute("aria-current", "step");
+    else b.removeAttribute("aria-current");
+  });
+
+  const controls = page === 0
+    ? slider("gate", 0, 10, .1, " V") + slider("supply", 5, 24, 1, " V")
+    : page === 1
+      ? slider("vdc", 24, 200, 2, " V") + slider("duty", 0, 100, 1, " %") +
+        slider("fs", 200, 2000, 100, " Hz") + slider("ind", 5, 100, 5, " mH")
+      : slider("vdc", 24, 240, 2, " V") + slider("freq", 10, 80, 1, " Hz") +
+        slider("mod", 0, 1, .01) + slider("ratio", 9, 45, 3) +
+        select("mode", ["spwm", "six"]) + select("view", ["control", "pole", "phase", "line"]) +
+        select("compare", ["all", "a"]);
+
+  const panels = page === 0 ? `
+    <div class="plots">
+      <div><h3>${l.transfer}</h3><div id="transferPlot" class="plot"></div>
+        <p><small>${l.fixed}</small></p></div>
+      <div><h3>${l.output}</h3><div id="outputPlot" class="plot"></div>
+        <div id="mosLegend" class="legend"></div>
+        <p><small>${l.loadNote} ${l.rangeNote}</small></p></div>
+    </div><p><small>${l.regionNote}</small></p>` : `
+    <div id="legend" class="legend"></div>
+    <div id="upper" class="plot"></div>
+    <div id="lower" class="plot"></div>
+    <label class="cursor" for="cursor"><span>${l.cursor}：<b id="cursorValue"></b></span>
+      <input type="range" id="cursor" min="0" max="1000" step="1" value="${states[page].cursor}">
+    </label>
+    <button type="button" id="play">${running ? l.pause : l.play}</button>`;
+
+  $("lesson").innerHTML = `
+    <h2>${l.headings[page]}</h2><p>${l.descriptions[page]}</p>
+    <div class="controls">${controls}</div>
+    <div id="diagram"></div>
+    <small>${page === 0 ? l.mosArrows : l.arrows}</small>
+    <output id="reading"></output>
+    ${panels}
+    <p class="note"><strong>${l.note}</strong> ${l.guide[page]}</p>`;
+
+  $("lesson").querySelectorAll(".controls input, .controls select").forEach(el => {
+    const isSelect = el.tagName === "SELECT";
+    el.addEventListener(isSelect ? "change" : "input", () => {
+      states[page][el.id] = isSelect ? el.value : Number(el.value);
+      refreshControls();
+      if (el.id !== "view" && el.id !== "compare" && page !== 0) calculate();
+      draw();
+    });
+  });
+  if (page !== 0) {
+    $("cursor").addEventListener("input", e => {
+      states[page].cursor = Number(e.target.value);
+      draw();
+    });
+    $("play").addEventListener("click", () => running ? stop() : play());
+  }
+  refreshControls();
+}
+
+function refreshControls() {
+  $("lesson").querySelectorAll("input[data-unit]").forEach(el => {
+    $(el.id + "Value").textContent = el.value + el.dataset.unit;
+  });
+  if (page === 2) {
+    $("mod").disabled = $("ratio").disabled = states[2].mode === "six";
+    $("view").disabled = states[2].compare === "a";
+  }
+}
+
+/* SVG primitives and circuit symbols */
+function svg(w, h, label, body, max = w) {
+  return `<svg viewBox="0 0 ${w} ${h}" style="max-width:${max}px" role="img"
+    aria-label="${esc(label)}">${body}</svg>`;
+}
+function txt(x, y, str, color = ink, size = 13, anchor = "middle") {
+  return `<text x="${x}" y="${y}" fill="${color}" font-size="${size}"
+    text-anchor="${anchor}">${esc(str)}</text>`;
+}
+function path(d, color = wire, width = 2, dash = "") {
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}"
+    stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
+}
+function circle(x, y, r = 3, fill = ink, stroke = "none") {
+  return `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}"/>`;
+}
+const terminal = (x, y) => circle(x, y, 3, "#0e192b", wire);
+const group = (x, y, s) => `<g transform="translate(${x} ${y})">${s}</g>`;
+function nmos(x, y, name, on, diode = true) {
+  const c = on ? green : wire;
+  let s = path("M 0 -30 V -13 H -7 M 0 30 V 13 H -7 M -7 -17 V -9 M -7 -4 V 4 M -7 9 V 17", c) +
+    path("M -7 0 H 8 V 13 H 0 M -13 -15 V 15 M -24 0 H -13 M -1 -3 L -6 0 L -1 3", c) +
+    circle(-27, 0, 3, "#0e192b", c);
+  if (diode) {
+    // Anode at source, cathode at drain.
+    s += path("M 0 -30 H 25 V -6 M 17 -6 H 33 M 25 -6 L 32 7 H 18 Z M 25 7 V 30 H 0") +
+      circle(0, -30) + circle(0, 30);
+  }
+  return group(x, y, s + txt(diode ? 40 : 21, 4, name, c, 12, "start"));
+}
+function resistor(x, y) {
+  return group(x, y, path("M 0 0 H 5 M 39 0 H 44") +
+    `<rect x="5" y="-6" width="34" height="12" fill="none" stroke="${wire}" stroke-width="2"/>`);
+}
+function inductor(x, y) {
+  return group(x, y, path("M 0 0 q 5 -14 10 0 q 5 -14 10 0 q 5 -14 10 0 q 5 -14 10 0"));
+}
+function capacitor(x, y) {
+  return group(x, y, path("M 0 -20 V -4 M -10 -4 H 10 M -10 4 H 10 M 0 4 V 20"));
+}
+function source(x, y) {
+  return group(x, y, path("M 0 -20 V -14 M 0 14 V 20") +
+    circle(0, 0, 14, "none", wire) + txt(0, -1, "+", ink, 12) + txt(0, 10, "−", ink, 12));
+}
+function highlight(x, y, w, h) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8"
+    fill="${blue}" fill-opacity=".09" stroke="${blue}" stroke-opacity=".7"/>`;
+}
+function arrow(x, y, vertical, amps, name, milli = false) {
+  const v = milli ? amps * 1000 : amps;
+  const ux = vertical ? 0 : Math.sign(v), uy = vertical ? Math.sign(v) : 0;
+  const ax = 11 * ux, ay = 11 * uy;
+  const a = Math.abs(v) < .005 ? "" : path(
+    `M ${-ax} ${-ay} L ${ax} ${ay} M ${ax-7*ux+4*uy} ${ay-7*uy-4*ux}
+     L ${ax} ${ay} L ${ax-7*ux-4*uy} ${ay-7*uy+4*ux}`, green, 2.6);
+  return group(x, y, a + txt(vertical ? 15 : 0, vertical ? 4 : -11,
+    `${name} = ${fmt(v)} ${milli ? "mA" : "A"}`, green, 12, vertical ? "start" : "middle"));
+}
+
+function mosCircuit(vg, vs, i) {
+  return svg(440, 215, t().diagram[0],
+    source(66, 118) + txt(40, 122, "V1") +
+    path("M 66 98 V 42 H 145 M 189 42 H 267 V 104") +
+    resistor(145, 42) + txt(167, 28, "R1: 100 Ω") + txt(267, 28, `+${vs} V`) +
+    nmos(267, 134, "Q1", vg > VTH, false) +
+    path("M 267 164 V 188 H 66 V 138 M 175 134 H 237 M 267 188 V 193 M 258 193 H 276 M 261 197 H 273 M 264 201 H 270") +
+    circle(267, 188) + txt(200, 121, `G: ${fmt(vg, 1)} V`) +
+    txt(281, 104, "D") + txt(281, 177, "S") + arrow(267, 72, true, i, "ID", true));
+}
+
+function bridge(bits, currents, onlyA) {
+  const three = bits.length === 3, mid = 131;
+  const left = three ? 44 : 93, end = three ? 489 : 202;
+  let s = path(`M ${left} 38 H ${end} M ${left} 224 H ${end}`) +
+    source(44, mid) + txt(19, mid + 5, "V1") +
+    path(`M 44 111 V 38 H ${left} M 44 151 V 224 H ${left}`) +
+    txt(left + 18, 25, three ? "+Vdc" : "+Vdc/2") +
+    txt(left + 18, 245, three ? "DC−" : "−Vdc/2");
+  if (!three) {
+    s += capacitor(93, 82) + capacitor(93, 180) +
+      path("M 93 38 V 62 M 93 102 V 160 M 93 200 V 224 M 93 131 H 116") +
+      circle(93, 38) + circle(93, 131) + circle(93, 224) +
+      terminal(119, 131) + txt(70, 86, "C1") + txt(70, 184, "C2") + txt(119, 119, "O");
+  }
+  const phaseGroup = j => onlyA && j > 0 ? '<g opacity=".28">' : "<g>";
+  (three ? [156, 288, 420] : [202]).forEach((x, j) => {
+    s += phaseGroup(j);
+    if (onlyA && j === 0) s += highlight(x - 38, 43, 109, 176);
+    s += path(`M ${x} 38 V 53 M ${x} 113 V 149 M ${x} 209 V 224`) +
+      nmos(x, 83, `Q${2*j+1}`, bits[j]) +
+      nmos(x, 179, `Q${2*j+2}`, !bits[j]) +
+      circle(x, 38) + circle(x, mid) + circle(x, 224);
+    if (three) s += path(`M ${x} ${mid} H ${x+38}`) +
+      terminal(x+41, mid) + txt(x+56, mid+4, PH[j]);
+    s += "</g>";
+  });
+  if (!three) {
+    s += path("M 202 131 H 298 M 342 131 H 362 M 402 131 H 482 V 258 H 253") +
+      resistor(298, mid) + inductor(362, mid) + terminal(250, 258) +
+      txt(236, 263, "O") + txt(215, 119, "a") + txt(320, 111, "R1: 10 Ω") +
+      txt(382, 111, `L1: ${states[1].ind} mH`) +
+      arrow(443, mid, false, currents[0], "i") + txt(350, 280, t().linkedO);
+    return svg(530, 294, t().diagram[1], s);
+  }
+  s += txt(263, 264, t().linkedLoad);
+  [296, 339, 382].forEach((y, j) => {
+    const p = PH[j];
+    s += phaseGroup(j);
+    if (onlyA && j === 0) s += highlight(63, y - 24, 355, 36);
+    s += txt(77, y + 4, p) + terminal(91, y) +
+      path(`M 94 ${y} H 163 M 207 ${y} H 227 M 267 ${y} H 418`) +
+      resistor(163, y) + inductor(227, y) +
+      txt(185, y - 12, `R${p}`) + txt(247, y - 12, `L${p}`) +
+      arrow(343, y, false, currents[j], `i${p}`) + "</g>";
+  });
+  s += path("M 418 296 V 382") + circle(418, 296) + circle(418, 339) +
+    circle(418, 382) + txt(468, 343, t().neutral);
+  return svg(530, 406, t().diagram[2], s);
+}
+
+/* Shared SVG graph renderer. SVG keeps plots sharp at different screen sizes. */
+function graph(target, {
+  title, xlabel, ylabel, xMax, yMin, yMax, xTicks, yTicks,
+  curves = [], marks = [], cursor = null, w = 480, h = 255
+}) {
+  const id = `clip-${target}`;
+  const L = 57, R = w - 19, T = 33, B = h - 43;
+  const X = x => L + (R - L) * x / xMax;
+  const Y = y => B - (B - T) * (y - yMin) / (yMax - yMin);
+  const n = v => Number(v.toFixed(2));
+  let s = `<defs><clipPath id="${id}"><rect x="${L}" y="${T}"
+    width="${R-L}" height="${B-T}"/></clipPath></defs>`;
+  if (title) s += txt(L, 20, title, ink, 15, "start");
+  for (const x of xTicks) {
+    s += path(`M ${X(x)} ${T} V ${B}`, "#31435d", 1);
+    if (xlabel) s += txt(X(x), B + 17, n(x), wire, 12);
+  }
+  for (const y of yTicks) {
+    s += path(`M ${L} ${Y(y)} H ${R}`, y === 0 ? "#617792" : "#31435d", 1);
+    s += txt(L - 7, Y(y) + 4, n(y), wire, 12, "end");
+  }
+  if (ylabel) s += txt(12, 21, ylabel, wire, 12, "start");
+  if (xlabel) s += txt((L + R) / 2, h - 8, xlabel, wire, 12);
+  s += `<g clip-path="url(#${id})">`;
+  for (const c of curves) {
+    if (!c.points.length) continue;
+    let d = `M ${n(X(c.points[0][0]))} ${n(Y(c.points[0][1]))}`;
+    for (let k = 1; k < c.points.length; k++) {
+      const [x, y] = c.points[k];
+      d += c.step ? ` H ${n(X(x))} V ${n(Y(y))}` : ` L ${n(X(x))} ${n(Y(y))}`;
+    }
+    if (c.step) d += ` H ${n(X(xMax))}`;
+    s += path(d, c.color, c.width || 1.6, c.dash);
+  }
+  if (cursor !== null) s += path(`M ${X(cursor)} ${T} V ${B}`, "#fff", 1, "4 4");
+  s += "</g>";
+  // Draw dots above the axes so zero-current and endpoint markers remain visible.
+  for (const m of marks) {
+    if (m.x >= 0 && m.x <= xMax && m.y >= yMin && m.y <= yMax) {
+      s += circle(X(m.x), Y(m.y), m.r || 5, m.color, "#0b1220");
+    }
+  }
+  $(target).innerHTML = svg(w, h, title || `${ylabel} / ${xlabel}`, s, 900);
+}
+function legend(target, items) {
+  $(target).innerHTML = items.map(([label, color]) =>
+    `<span style="color:${color}">● ${esc(label)}</span>`).join("");
+}
+const points = (max, count, f) => Array.from({ length: count + 1 }, (_, k) => {
+  const x = max * k / count;
+  return [x, f(x)];
+});
+
+/* Experiment 1: square-law NMOS and 100 Ω DC load line. */
+const VTH = 2.5, BETA = .020, LOAD_R = 100, TEST_VDS = 1;
+function drainCurrent(vgs, vds) {
+  const overdrive = Math.max(0, vgs - VTH);
+  if (overdrive === 0 || vds <= 0) return 0;
+  return vds < overdrive
+    ? BETA * vds * (overdrive - vds / 2)
+    : BETA * overdrive ** 2 / 2;
+}
+function operatingPoint(vgs, supply) {
+  if (vgs <= VTH) return { vds: supply, i: 0, region: "cutoff" };
+  let lo = 0, hi = supply;
+  // Solve ID(VGS, VDS) = (V1 − VDS) / R.
+  for (let k = 0; k < 48; k++) {
+    const v = (lo + hi) / 2;
+    if (drainCurrent(vgs, v) > (supply - v) / LOAD_R) hi = v;
+    else lo = v;
+  }
+  const vds = (lo + hi) / 2;
+  return { vds, i: (supply - vds) / LOAD_R,
+    region: vds < vgs - VTH ? "ohmic" : "saturation" };
+}
+function drawMos() {
+  const l = t(), { gate, supply } = states[0];
+  const op = operatingPoint(gate, supply);
+  $("diagram").innerHTML = mosCircuit(gate, supply, op.i);
+  $("reading").textContent = `${l.operating}：VGS = ${fmt(gate, 1)} V ｜ ` +
+    `VDS = ${fmt(op.vds)} V ｜ ID = ${fmt(op.i * 1000)} mA ｜ ${l[op.region]}`;
+
+  const transfer = vg => 1000 * drainCurrent(vg, TEST_VDS);
+  graph("transferPlot", {
+    xlabel: "VGS (V)", ylabel: "ID (mA)", xMax: 10, yMin: 0, yMax: 150,
+    xTicks: [0, 2.5, 5, 7.5, 10], yTicks: [0, 50, 100, 150],
+    curves: [
+      { color: wire, dash: "4 4", points: [[VTH, 0], [VTH, 150]] },
+      { color: "#365971", dash: "3 3", points: [[gate, 0], [gate, 150]] },
+      { color: blue, width: 2.5, points: points(10, 200, transfer) }
+    ],
+    marks: [{ x: gate, y: transfer(gate), color: blue }]
+  });
+
+  const voltages = [3, 4, 5, 6, 8];
+  const refs = ["#a8a5ff", "#ce9cec", pink, "#ffa874", "#8de1b1"];
+  function outputCurve(vgs) {
+    const f = vd => 1000 * drainCurrent(vgs, vd);
+    // More sample points near VDS = 0 to show the ohmic region.
+    return Array.from({ length: 241 }, (_, k) => {
+      const vd = 24 * (k / 240) ** 2;
+      return [vd, f(vd)];
+    });
+  }
+  graph("outputPlot", {
+    xlabel: "VDS (V)", ylabel: "ID (mA)", xMax: 24, yMin: 0, yMax: 300,
+    xTicks: [0, 6, 12, 18, 24], yTicks: [0, 100, 200, 300],
+    curves: [
+      ...voltages.map((v, j) => ({ color: refs[j], points: outputCurve(v) })),
+      { color: blue, width: 2.7, points: outputCurve(gate) },
+      { color: ink, dash: "6 4", points: [[0, supply / LOAD_R * 1000], [supply, 0]] }
+    ],
+    marks: [{ x: op.vds, y: op.i * 1000, color: yellow, r: 6 }]
+  });
+  legend("mosLegend", [
+    ...voltages.map((v, j) => [`${v} V`, refs[j]]),
+    [l.selected, blue], [l.load, ink], [l.operating, yellow]
+  ]);
+}
+
+/* Experiments 2 and 3: steady-state RL response. */
+function calculate() {
+  if (page === 0) { model = null; return; }
+  const p = states[page], half = page === 1, six = !half && p.mode === "six";
+  const V = p.vdc, f = half ? p.fs : p.freq, T = (half ? 4 : 1) / f;
+  const R = half ? 10 : 8, L = half ? p.ind / 1000 : .020;
+  const N = half || six ? 2400 : Math.max(2400, 100 * p.ratio);
+  const dt = T / N, q = Math.exp(-R * dt / L);
+  const g = -Math.expm1(-R * dt / L) / R;
+  const count = half ? 1 : 3;
+  const samples = Array.from({ length: N }, (_, k) => {
+    const time = (k + .5) * dt;
+    if (half) {
+      const on = frac(time * f) < p.duty / 100;
+      return { bits: [on], phase: [on ? V / 2 : -V / 2] };
+    }
+    const refs = [0, -TAU / 3, TAU / 3].map(a =>
+      Math.sin(TAU * f * time + a) * (six ? 1 : p.mod));
+    const carrier = 1 - 4 * Math.abs(frac(time * f * p.ratio) - .5);
+    const bits = refs.map(v => v >= (six ? 0 : carrier));
+    const pole = bits.map(on => on ? V : 0);
+    const n = pole.reduce((a, b) => a + b, 0) / 3;
+    return { bits, refs, carrier, pole, phase: pole.map(v => v - n),
+      line: [pole[0] - pole[1], pole[1] - pole[2], pole[2] - pole[0]] };
+  });
+  const advance = (i, s) => i.map((v, j) => q * v + g * s.phase[j]);
+  let i = Array(count).fill(0);
+  for (const s of samples) i = advance(i, s);
+  // Over one period, i(T) = exp(-RT/L)·i(0) + forced response.
+  i = i.map(v => v / -Math.expm1(-R * T / L));
+  const history = [i];
+  let peak = Math.max(.1, ...i.map(Math.abs));
+  for (const s of samples) {
+    i = advance(i, s);
+    history.push(i);
+    for (const v of i) peak = Math.max(peak, Math.abs(v));
+  }
+  const ms = T * 1000;
+  const steps = (key, j) => {
+    const result = [[0, samples[0][key][j]]];
+    for (let k = 1; k < N; k++) {
+      if (samples[k][key][j] !== samples[k-1][key][j]) {
+        result.push([k * ms / N, samples[k][key][j]]);
+      }
+    }
+    return result;
+  };
+  const data = {
+    current: Array.from({ length: count }, (_, j) =>
+      history.map((row, k) => [k * ms / N, row[j]])),
+    phase: Array.from({ length: count }, (_, j) => steps("phase", j))
+  };
+  if (!half) {
+    for (const key of ["pole", "line"]) data[key] = PH.map((_, j) => steps(key, j));
+    data.refs = PH.map((_, j) => samples.map((s, k) => [(k + .5) * ms / N, s.refs[j]]));
+    data.carrier = samples.map((s, k) => [(k + .5) * ms / N, s.carrier]);
+  }
+  model = { half, six, V, T, ms, N, samples, history, peak, data };
+}
+
+function drawBridgeExperiment() {
+  const l = t(), p = states[page];
+  const { half, six, V, ms, N, samples, history, peak, data } = model;
+  const pos = p.cursor * N / 1000;
+  const k = Math.min(N - 1, Math.floor(pos)), a = pos - k;
+  const s = samples[k];
+  const i = history[k].map((v, j) => v + a * (history[k+1][j] - v));
+  const x = p.cursor * ms / 1000;
+  const onlyA = !half && p.compare === "a";
+  let title, upper, vMin, vMax, vNow, detail;
+
+  if (half) {
+    title = l.voltage;
+    upper = [{ name: "v(aO)", color: blue, points: data.phase[0], step: true }];
+    vMin = -V / 2; vMax = V / 2; vNow = s.phase;
+    detail = `v(aO) = ${fmt(s.phase[0])} V ｜ i = ${fmt(i[0])} A ｜ ` +
+      `${l.avg} = ${fmt(V * (p.duty / 100 - .5))} V`;
+  } else if (onlyA) {
+    title = l.aLine;
+    upper = [{ name: "vAB", color: blue, points: data.line[0], step: true }];
+    vMin = -V; vMax = V; vNow = [s.line[0]];
+    detail = `vAB = ${fmt(s.line[0])} V ｜ iA = ${fmt(i[0])} A ｜ vAn = ${fmt(s.phase[0])} V`;
+  } else if (p.view === "control") {
+    title = l.controlPlot;
+    vMin = -1; vMax = 1; vNow = s.refs.slice();
+    upper = PH.map((phase, j) => ({ name: `${phase} ${l.ref}`, color: colors[j], points: data.refs[j] }));
+    if (!six) {
+      upper.push({ name: l.carrier, color: wire, points: data.carrier });
+      vNow.push(s.carrier);
+    }
+  } else {
+    const view = p.view;
+    title = l[view + "Plot"];
+    [vMin, vMax] = view === "pole" ? [0, V] : view === "phase" ? [-2*V/3, 2*V/3] : [-V, V];
+    const names = view === "line" ? ["vAB", "vBC", "vCA"] :
+      PH.map(ph => view === "pole" ? `v(${ph}, DC−)` : `v${ph}n`);
+    upper = names.map((name, j) => ({ name, color: colors[j], points: data[view][j], step: true }));
+    vNow = s[view];
+  }
+
+  if (!detail) detail = `${l.gates} (A, B, C) = (${s.bits.map(Number).join(", ")}) ｜ ` +
+    `vAB = ${fmt(s.line[0])} V ｜ vAn = ${fmt(s.phase[0])} V ｜ iA = ${fmt(i[0])} A`;
+  $("reading").textContent = detail;
+  $("cursorValue").textContent = `${fmt(x)} ms`;
+  $("diagram").innerHTML = bridge(s.bits, i, onlyA);
+
+  const indices = half || onlyA ? [0] : [0, 1, 2];
+  const lower = indices.map(j => ({
+    name: half ? "i" : `i${PH[j]}`, color: half || onlyA ? green : colors[j],
+    points: data.current[j]
+  }));
+  legend("legend", [...upper, ...lower].map(c => [c.name, c.color]));
+  const xTicks = [0, ms/4, ms/2, 3*ms/4, ms];
+  const vPad = (vMax - vMin) * .1;
+  graph("upper", {
+    title, xMax: ms, yMin: vMin - vPad, yMax: vMax + vPad,
+    xTicks, yTicks: [vMin, (vMin + vMax) / 2, vMax],
+    curves: upper, cursor: x, w: 660, h: 192,
+    marks: upper.map((c, j) => ({ x, y: vNow[j], color: c.color, r: 4 }))
+  });
+  graph("lower", {
+    title: onlyA ? l.aCurrent : l.current, xlabel: l.time, xMax: ms,
+    yMin: -peak * 1.1, yMax: peak * 1.1, xTicks, yTicks: [-peak, 0, peak],
+    curves: lower, cursor: x, w: 660, h: 192,
+    marks: indices.map((j, k) => ({ x, y: i[j], color: lower[k].color, r: 4 }))
+  });
+}
+
+function draw() {
+  if (page === 0) drawMos();
+  else if (model) drawBridgeExperiment();
+}
+
+function stop() {
+  running = false;
+  cancelAnimationFrame(frame);
+  if ($("play")) $("play").textContent = t().play;
+}
+function play() {
+  running = true;
+  $("play").textContent = t().pause;
+  let last = performance.now();
+  function tick(now) {
+    if (!running) return;
+    if (now - last >= 65) {
+      const delta = Math.max(1, Math.round(Math.min(now - last, 150) / 6));
+      const p = states[page];
+      p.cursor = (p.cursor + delta) % 1001;
+      $("cursor").value = p.cursor;
+      last = now;
+      draw();
+    }
+    frame = requestAnimationFrame(tick);
+  }
+  frame = requestAnimationFrame(tick);
+}
+
+document.querySelectorAll("nav button").forEach(b => {
+  b.addEventListener("click", () => {
+    const next = Number(b.dataset.page);
+    if (next === page) return;
+    stop();
+    page = next;
+    render();
+    calculate();
+    draw();
+  });
+});
+$("language").addEventListener("change", e => {
+  lang = e.target.value === "ja" ? "ja" : "zh-CN";
+  try { localStorage.setItem("inverter-language", lang); } catch {}
+  render();
+  draw();
+});
+render();
+draw();
+</script>
+</body>
+</html>
