@@ -1,0 +1,777 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SVPWM × PMSM 3D</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--card:#152136;--line:#354c69;--muted:#b3c3da}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#edf4ff;font:15px/1.55 system-ui,sans-serif}
+main{max-width:1440px;margin:auto;padding:16px}
+header,.row,.controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header{justify-content:space-between}
+h1{margin:0;font-size:clamp(22px,4vw,32px)}
+h2{margin:0 0 8px;font-size:18px}
+p{margin:6px 0;color:var(--muted)}
+.card{min-width:0;padding:13px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.wide{grid-column:1/-1}
+.controls{margin-top:12px;align-items:start}
+.controls>label{display:grid;min-width:150px;flex:1;gap:2px}
+button,select{font:inherit;color:inherit;background:#243956;border:1px solid #527097;border-radius:7px;padding:5px 9px}
+button{cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{background:#075985;border-color:#7dd3fc}
+input[type=range]{width:100%;accent-color:#38bdf8}
+output{color:#fde68a}
+.nums{font-variant-numeric:tabular-nums}
+svg{width:100%;display:block;background:#0d1626;border-radius:7px}
+svg text{fill:#e3eeff;font:13px system-ui,sans-serif}
+#steps{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:8px 0}
+#steps button{padding:4px 0;font-size:12px}
+#steps small{display:block}
+#view3{height:clamp(310px,55vh,550px);margin-top:8px;background:#0d1626;border-radius:8px;overflow:hidden}
+#view3 canvas{display:block;width:100%;height:100%;touch-action:none}
+[hidden]{display:none!important}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+/* 宽屏：把电气观察区放在一起，电机视图放在下方 */
+main {
+  max-width: 1800px;
+  padding-inline: clamp(12px, 2vw, 28px);
+}
+
+.grid {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-areas:
+    "circuit circuit circuit circuit circuit circuit circuit circuit vector vector vector vector"
+    "wave    wave    wave    wave    wave    wave    wave    wave    seq    seq    seq    seq"
+    "motor   motor   motor   motor   motor   motor3  motor3  motor3  motor3 motor3 motor3 motor3";
+  gap: 10px;
+  align-items: start;
+}
+
+/* 对应上一版 HTML 的卡片顺序；grid-area 同时覆盖原 .wide 跨列 */
+.grid > :nth-child(1) { grid-area: circuit; }
+.grid > :nth-child(2) { grid-area: motor; }
+.grid > :nth-child(3) { grid-area: motor3; }
+.grid > :nth-child(4) { grid-area: vector; }
+.grid > :nth-child(5) { grid-area: seq; }
+.grid > :nth-child(6) { grid-area: wave; }
+
+/* 避免内置电路图在宽屏上过高，把电流波形推到屏幕外。
+   SVG 保持原比例，宽屏多出来的空间留在两侧。 */
+#circuit { height: clamp(250px, 35vh, 390px); }
+#vector  { height: clamp(200px, 27vh, 300px); }
+#wave    { height: clamp(175px, 24vh, 255px); }
+#motor   { height: clamp(220px, 32vh, 350px); }
+
+/* 小屏：先看电路、矢量、波形，再看控制和电机 */
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "circuit"
+      "vector"
+      "wave"
+      "seq"
+      "motor"
+      "motor3";
+  }
+
+  #circuit, #vector, #wave, #motor { height: auto; }
+}
+</style>
+<script type="importmap">
+{
+  "imports":{
+    "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<main>
+<header>
+  <h1 data-t="title"></h1>
+  <label><span data-t="lang"></span>
+    <select id="lang" aria-label="简体中文 / 日本語">
+      <option value="zh">简体中文</option><option value="ja">日本語</option>
+    </select>
+  </label>
+</header>
+<p data-t="sub"></p>
+
+<section class="card controls">
+  <div class="row">
+    <button id="start" data-t="start"></button>
+    <button id="play"></button>
+    <button id="step" data-t="step"></button>
+    <button id="reset" data-t="reset"></button>
+  </div>
+  <label><span data-t="amp"></span><output id="mOut"></output>
+    <input id="m" type="range" min="0" max="1" step=".01" value=".35"></label>
+  <label><span data-t="freq"></span><output id="fOut"></output>
+    <input id="f" type="range" min="0" max="50" step="1" value="10"></label>
+  <label><span data-t="ind"></span><output id="lOut"></output>
+    <input id="l" type="range" min="1" max="30" step=".5" value="6"></label>
+  <label><span data-t="load"></span><output id="loadOut"></output>
+    <input id="load" type="range" min="0" max=".35" step=".01" value=".06"></label>
+  <label><span data-t="speed"></span><output id="speedOut"></output>
+    <input id="speed" type="range" min="1" max="1000" step="1" value="200"></label>
+</section>
+
+<div class="grid">
+  <section class="card">
+    <h2 data-t="circuit"></h2>
+    <svg id="circuit" role="img"></svg>
+    <p id="imageNote"></p>
+    <div id="circuitData" class="nums"></div>
+    <p data-t="circuitHelp"></p>
+  </section>
+  <section class="card">
+    <h2 data-t="motor"></h2>
+    <svg id="motor" viewBox="0 0 510 280" role="img"></svg>
+    <p id="motorData" class="nums"></p>
+    <p data-t="motorHelp"></p>
+  </section>
+  <section class="card wide">
+    <h2 data-t="motor3"></h2>
+    <div class="row">
+      <button id="top" data-t="top"></button>
+      <button id="iso" data-t="iso"></button>
+      <label><input type="checkbox" id="showI" checked> <span data-t="showI"></span></label>
+      <label><span data-t="gap"></span>
+        <select id="field">
+          <option value="both" data-t="both"></option>
+          <option value="stator" data-t="stator"></option>
+          <option value="rotor" data-t="rotor"></option>
+          <option value="off" data-t="off"></option>
+        </select>
+      </label>
+    </div>
+    <div id="view3"></div>
+    <p id="note3"></p>
+    <p data-t="help3"></p>
+  </section>
+  <section class="card">
+    <h2 data-t="vector"></h2>
+    <svg id="vector" viewBox="0 0 440 244" role="img"></svg>
+    <p data-t="vectorHelp"></p>
+  </section>
+  <section class="card">
+    <h2 data-t="seq"></h2>
+    <p id="times" class="nums"></p>
+    <div id="steps"></div>
+    <label><span data-t="scrub"></span>
+      <input id="scrub" type="range" min="0" max="1000" step="1" value="0">
+    </label>
+    <p id="status" class="nums"></p>
+    <p data-t="zero"></p>
+  </section>
+  <section class="card wide">
+    <h2 data-t="wave"></h2>
+    <svg id="wave" viewBox="0 0 1000 228" role="img"></svg>
+    <p data-t="waveHelp"></p>
+  </section>
+</div>
+<p data-t="model"></p>
+</main>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const num=id=>Number($(id).value);
+const TAU=2*Math.PI,W=TAU/6,TS=.001;
+const DC=48,R=2,P=4,PSI=.055,J=.0005,B=.0004;
+const axes=[0,TAU/3,2*TAU/3], phases=['A','B','C'];
+const colors=['#38bdf8','#fb7185','#4ade80'];
+const vectors=['100','110','010','011','001','101'];
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const wrap=x=>((x%TAU)+TAU)%TAU;
+const signed=x=>Math.atan2(Math.sin(x),Math.cos(x));
+const fmt=(x,n=2)=>(Math.abs(x)<.5*10**(-n)?0:x).toFixed(n);
+
+const words={
+  title:['SVPWM × PMSM 3D 交互实验台','SVPWM × PMSM 3D インタラクティブ実験'],
+  lang:['语言','言語'],
+  sub:['48 V 直流母线 · 1 kHz PWM · 三相逆变器 → 12 槽／8 极表贴式 PMSM',
+       '直流母線 48 V・PWM 1 kHz・三相インバータ → 12 スロット／8 極の表面磁石形 PMSM'],
+  start:['从静止软启动','停止状態からソフト始動'],
+  play:['播放','再生'],pause:['暂停','一時停止'],
+  step:['下一开关段','次のスイッチング区間'],reset:['复位','リセット'],
+  amp:['目标调制幅值（1 = 线性上限）','目標変調率（1＝線形変調の上限）'],
+  freq:['目标定子电频率','固定子の目標電気周波数'],
+  ind:['相电感','相インダクタンス'],load:['轴负载设定','軸負荷設定'],
+  speed:['播放速率','再生速度'],cycles:['周期/秒','周期/秒'],
+  circuit:['逆变器 · 电流路径','インバータ：電流経路'],
+  motor:['PMSM · 轴向端视图','PMSM：軸方向から見た断面'],
+  motor3:['PMSM 3D · 绕组电流与气隙磁场','PMSM 3D：巻線電流と空隙磁界'],
+  top:['轴向端视','軸方向から見る'],iso:['斜视','斜めから見る'],
+  showI:['显示绕组电流','巻線電流を表示'],
+  gap:['气隙箭头','空隙の矢印'],both:['分别显示两者','両成分を別々に表示'],
+  stator:['定子绕组','固定子巻線'],rotor:['转子永磁体','回転子の永久磁石'],
+  off:['关闭','非表示'],loading:['正在加载 3D…','3D を読み込み中…'],
+  fail:['无法加载 3D，请检查网络或 WebGL。其余视图仍可使用。',
+        '3D を読み込めませんでした。ネットワークと WebGL をご確認ください。他の表示は利用できます。'],
+  help3:[
+    '拖动旋转视角，滚轮缩放。A 蓝、B 粉、C 绿；绕组箭头随电流反向，同一线圈两侧的轴向电流方向相反。外圈黄／紫：定子基本波向外／向内；内圈橙／青：永磁体基本波向外／向内。两圈是同一气隙中的分量，分别缩放显示，不是磁力线。',
+    'ドラッグで視点を回転、ホイールで拡大・縮小。A 相は青、B 相はピンク、C 相は緑です。同じコイルの両側では軸方向の電流が逆向きになります。外周の黄／紫は固定子基本波の外向き／内向き、内周の橙／水色は永久磁石基本波の外向き／内向きです。同じ空隙内の成分を別々の尺度で表示しており、磁力線ではありません。'
+  ],
+  imageOn:['原图底图：蓝框标出当前开关状态。','元の回路図：青枠は現在のスイッチング状態です。'],
+  imageOff:['未加载 inverter.png，显示内置逆变桥。','inverter.png を読み込めなかったため、内蔵のブリッジ回路を表示しています。'],
+  circuitHelp:[
+    '黄点／黄框是门极指令，彩色箭头是载流路径。相电流正方向从桥臂中点指向星点 O；O 不与直流参考点 N 相连。',
+    '黄点・黄枠はゲート指令、色付きの矢印は電流経路です。相電流の正方向はブリッジ中点から中性点 O へ。O と直流側基準点 N は接続されていません。'
+  ],
+  motorHelp:['紫箭头是标记的 N 极；黄箭头是最接近它的定子电流基本波磁场轴。',
+             '紫の矢印は目印の N 極、黄色の矢印はその N 極に最も近い固定子電流の基本波磁界軸です。'],
+  vector:['αβ 空间电压矢量','αβ 空間電圧ベクトル'],
+  vectorHelp:['青色：参考电压；黄色虚线：当前开关矢量。零矢量显示为原点圆环。',
+              '水色は指令電圧、黄色の破線は現在のスイッチングベクトル。零ベクトルは原点の円で示します。'],
+  seq:['SVPWM 七段序列','SVPWM の 7 区間'],
+  scrub:['拖动查看周期内的时刻（自动暂停）','周期内の時刻を選択（自動で一時停止）'],
+  zero:['在 000 或 111 时，绕组相电压为零，但有电感和反电动势，电流不会因此瞬间归零。',
+        '000 または 111 では巻線相電圧はゼロですが、インダクタンスや逆起電力があり、電流は瞬時にはゼロになりません。'],
+  wave:['当前 PWM 周期 · 门极指令与相电流','現在の PWM 周期：ゲート指令と相電流'],
+  waveHelp:['上段为三相上管指令，下管互补；下段为相电流，白色虚线标记当前时刻。',
+            '上段は三相の上側ゲート指令（下側は相補）、下段は相電流。白い破線は現在時刻です。'],
+  model:[
+    '教学模型：浮动星点、理想开关及反并联二极管、等 d/q 轴电感。不考虑死区、器件压降和磁饱和。升降频指令限速 8 Hz/s，仍是开环驱动，不能保证同步。参数为示例值；调制、频率、电感和负载设置在下一 PWM 周期读取。',
+    '学習用モデル：浮遊中性点、理想スイッチと逆並列ダイオード、d/q 軸インダクタンスは同一。デッドタイム、素子の電圧降下、磁気飽和は考慮しません。周波数の変化率は 8 Hz/s に制限しますが、開ループのため同期を保証しません。パラメータは例示値で、設定は次の PWM 周期に反映します。'
+  ],
+  phase:['相','相'],sw:['开关','スイッチ'],diode:['的反并联二极管','の逆並列ダイオード'],
+  pos:['桥臂 → O','ブリッジ → O'],neg:['O → 桥臂','O → ブリッジ'],
+  near:['近零电流','電流ほぼゼロ'],state:['开关状态','スイッチング状態'],
+  sector:['扇区','セクタ'],stage:['段','区間'],time:['仿真时间','シミュレーション時刻'],
+  curF:['当前电频率','現在の電気周波数'],
+  mech:['机械角','機械角'],rpm:['实际转速','実回転速度'],sync:['同步转速','同期回転速度'],
+  torque:['电磁转矩','電磁トルク'],activeLoad:['实际负载转矩','実負荷トルク'],
+  voltage:['绕组相电压（相对 O）','巻線相電圧（O 基準）'],
+  motorShort:['电机','モータ']
+};
+
+let lang=0;
+try{$('lang').value=localStorage.getItem('svpwmPmsmLang')==='ja'?'ja':'zh';}catch{}
+const tr=k=>words[k][lang];
+let running=false,simTime=0,theta=0,cursor=0,fCur=0,cycle,last=0,dirty=true;
+let photoMode=false,motor3=null,status3='loading';
+const zeroState=()=>({i:[0,0,0],angle:0,omega:0});
+
+function quantities(s){
+  let alpha=0,beta=0;
+  for(let k=0;k<3;k++){
+    alpha+=2/3*s.i[k]*Math.cos(axes[k]);
+    beta +=2/3*s.i[k]*Math.sin(axes[k]);
+  }
+  const e=P*s.angle,c=Math.cos(e),d=Math.sin(e);
+  const id=alpha*c+beta*d,iq=-alpha*d+beta*c;
+  return {alpha,beta,id,iq,torque:1.5*P*PSI*iq};
+}
+
+function makeCycle(initial){
+  const target=num('f'),level=num('m'),L=num('l')/1000;
+  const build=clamp(simTime/.25,0,1);
+  // fCur 随仿真时间连续变化。目标降低时，电压幅值仍可随设定改变。
+  const ratio=target>0?clamp(fCur/target,0,1):0;
+  const m=clamp(level*build*(.16+.84*ratio),0,1);
+  const load=num('load')*clamp((simTime-.25)/.35,0,1);
+  const sector=Math.min(5,Math.floor(theta/W)),a=theta-sector*W;
+  // m = |Vref| / (Vdc / sqrt(3))。t1+t2 = m*cos(a-W/2) ≤ 1。
+  let t1=m*Math.sin(W-a),t2=m*Math.sin(a);
+  const sum=t1+t2;
+  if(sum>1){t1/=sum;t2/=sum;} // 仅防浮点舍入越界
+  const t0=Math.max(0,1-t1-t2);
+  const v1=vectors[sector],v2=vectors[(sector+1)%6];
+  const [u,v,du,dv]=sector%2?[v2,v1,t2,t1]:[v1,v2,t1,t2];
+  const bits=['000',u,v,'111',v,u,'000'];
+  const widths=[t0/4,du/2,dv/2,t0/2,dv/2,du/2,t0/4];
+
+  function derivative(s,volts){
+    const e=P*s.angle,we=P*s.omega;
+    const torque=quantities(s).torque;
+    const loadTorque=load*Math.tanh(s.omega/.5);
+    return {
+      i:s.i.map((i,k)=>(volts[k]-R*i+PSI*we*Math.sin(e-axes[k]))/L),
+      angle:s.omega,omega:(torque-loadTorque-B*s.omega)/J
+    };
+  }
+  function plus(s,d,h){
+    return {i:s.i.map((i,k)=>i+h*d.i[k]),angle:s.angle+h*d.angle,omega:s.omega+h*d.omega};
+  }
+  function integrate(s,volts,dt){
+    if(dt<=0)return s;
+    const n=Math.ceil(dt/25e-6),h=dt/n;
+    for(let j=0;j<n;j++){
+      const mid=plus(s,derivative(s,volts),h/2);
+      s=plus(s,derivative(mid,volts),h);
+      const mean=(s.i[0]+s.i[1]+s.i[2])/3;
+      s.i=s.i.map(i=>i-mean);
+    }
+    return s;
+  }
+
+  let pos=0,s=initial;
+  const segments=bits.map((b,k)=>{
+    const q=[...b].map(Number),mean=(q[0]+q[1]+q[2])/3;
+    const volts=q.map(x=>DC*(x-mean));
+    const start=pos,width=widths[k];
+    pos+=width;
+    const seg={bits:b,k,start,end:pos,width,volts,initial:s};
+    s=integrate(s,volts,width*TS);
+    return seg;
+  });
+  const valid=segments.filter(q=>q.width>1e-11);
+  return {
+    f:fCur,m,theta,sector,t0,t1,t2,segments,valid,end:s,load,wave:null,
+    at(x){
+      const q=valid.find(v=>x<v.end-1e-11)||valid[valid.length-1];
+      return {...q,...integrate(q.initial,q.volts,clamp(x-q.start,0,q.width)*TS)};
+    }
+  };
+}
+function nextCycle(){
+  theta=wrap(theta+TAU*cycle.f*TS);
+  simTime+=TS;
+  if(simTime>=.25)fCur+=clamp(num('f')-fCur,-8*TS,8*TS);
+  cycle=makeCycle(cycle.end);
+}
+function reset(play){
+  running=play;
+  cursor=simTime=theta=fCur=last=0;
+  cycle=makeCycle(zeroState());
+  dirty=true;
+}
+
+function line(x,y,X,Y,c='#547092',w=2,dash=''){
+  return `<line x1="${x}" y1="${y}" x2="${X}" y2="${Y}" stroke="${c}" stroke-width="${w}" stroke-dasharray="${dash||'none'}"/>`;
+}
+function text(x,y,s,anchor='middle',color=''){
+  return `<text x="${x}" y="${y}" text-anchor="${anchor}" ${color?`style="fill:${color}"`:''}>${s}</text>`;
+}
+function circle(x,y,r,c,stroke='none',w=1){
+  return `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="${stroke}" stroke-width="${w}"/>`;
+}
+function head(x,y,a,c,r=8){
+  return `<path d="M0 0 L${-r} ${-r/2} L${-r*.7} 0 L${-r} ${r/2} Z"
+    transform="translate(${x} ${y}) rotate(${a*180/Math.PI})" fill="${c}" stroke="#fff" stroke-width=".8"/>`;
+}
+function arrow(x,y,X,Y,c,dash=''){
+  if(Math.hypot(X-x,Y-y)<.5)return circle(x,y,4,'none',c,2);
+  return line(x,y,X,Y,c,2.5,dash)+head(X,Y,Math.atan2(Y-y,X-x),c,10);
+}
+const path=pts=>pts.map(([x,y],k)=>`${k?'L':'M'}${x} ${y}`).join(' ');
+function trace(pts,c,w=2,opacity=1){
+  return `<path d="${path(pts)}" fill="none" stroke="${c}" stroke-width="${w}"
+    stroke-opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+function route(pts,c,dir,clock,count,w){
+  const chunks=[];
+  let total=0;
+  for(let k=1;k<pts.length;k++){
+    const [x,y]=pts[k-1],[X,Y]=pts[k],len=Math.hypot(X-x,Y-y);
+    if(len>0){chunks.push({x,y,X,Y,len,start:total});total+=len;}
+  }
+  if(!total)return '';
+  let g=trace(pts,c,w,.65);
+  for(let k=0;k<count;k++){
+    const d=total*(((clock*dir+k/count)%1+1)%1);
+    const q=chunks.find(p=>d<p.start+p.len)||chunks[chunks.length-1];
+    const u=(d-q.start)/q.len;
+    g+=head(q.x+u*(q.X-q.x),q.y+u*(q.Y-q.y),
+      Math.atan2(dir*(q.Y-q.y),dir*(q.X-q.x)),c,w*2.2);
+  }
+  return g;
+}
+function carrier(s,k){
+  const upper=s.bits[k]==='1',i=s.i[k];
+  return {upper,i,dir:Math.sign(i),active:Math.abs(i)>=.01,
+          diode:upper?i<0:i>0,n:2*k+(upper?1:2)};
+}
+
+// 与上一版约定的 1709×682 原图坐标一致；裁剪图片后须重标坐标。
+const photoLegs=[
+  {x:439,d:462,gate:349,phase:[[439,213],[495,213],[495,635],[541,635],[584,610],[620,589],[668,563]]},
+  {x:609,d:632,gate:520,phase:[[609,213],[666,213],[666,458],[668,527],[668,563]]},
+  {x:778,d:801,gate:690,phase:[[778,213],[836,213],[836,635],[794,635],[750,609],[714,589],[668,563]]}
+];
+function drawPhoto(s,clock){
+  const row=parseInt(s.bits,2);
+  let g=`<rect x="878" y="${116+row*62.2}" width="821" height="60"
+    fill="#0284c7" fill-opacity=".12" stroke="#0369a1" stroke-width="5"/>`;
+  photoLegs.forEach(({x,d,gate,phase},k)=>{
+    const {upper,dir,active,diode}=carrier(s,k);
+    g+=circle(gate,upper?168:286,7,'#facc15','#713f12',2);
+    if(!active)return;
+    const top=upper?117:228,bot=upper?199:313;
+    const branch=diode?[[x,top],[d,top],[d,bot],[x,bot]]
+      :[[x,top],[x-20,top+24],[x-20,bot-25],[x,bot]];
+    // 两个桥臂路径都以“母线 → 中点”为正方向。
+    const leg=upper?[[x,55],...branch,[x,213]]
+                   :[[x,369],...branch.slice().reverse(),[x,213]];
+    g+=route(leg,colors[k],dir,clock,2,6)+route(phase,colors[k],dir,clock,3,6);
+  });
+  return g;
+}
+function drawBridge(s,clock){
+  let g=line(22,27,492,27)+line(22,232,492,232)
+    +text(23,19,'DC+ 48 V','start')+text(23,250,'DC−','start');
+  const star=[245,353];
+  [100,225,350].forEach((x,k)=>{
+    const {upper,i,dir,active,diode,n}=carrier(s,k);
+    const c=colors[k],mid=129,end=x+55;
+    g+=line(x,27,x,62)+line(x,90,x,170)+line(x,198,x,232);
+    [62,170].forEach((y,j)=>{
+      const on=j===0?upper:!upper,d=x+25;
+      g+=`<rect x="${x-15}" y="${y}" width="30" height="28" rx="4"
+        fill="${on?'#694810':'#20304a'}" stroke="${on?'#facc15':'#64748b'}"/>`;
+      g+=text(x,y+19,`S${2*k+j+1}`);
+      g+=line(x,y,d,y)+line(d,y,d,y+28)+line(d,y+28,x,y+28);
+      g+=`<path d="M${d-5} ${y+20} L${d+5} ${y+20} L${d} ${y+10} Z" fill="#91a7c5"/>`;
+      g+=line(d-6,y+9,d+6,y+9,'#91a7c5',1.6);
+    });
+    const phase=[[x,mid],[end,mid],[end,313],star];
+    g+=trace(phase,'#547092');
+    g+=`<rect x="${end-17}" y="273" width="34" height="32" rx="4" fill="#152136" stroke="${c}"/>`;
+    if(active){
+      const top=upper?62:170,bot=upper?90:198;
+      const branch=diode?[[x,top],[x+25,top],[x+25,bot],[x,bot]]:[[x,top],[x,bot]];
+      const leg=upper?[[x,27],...branch,[x,mid]]
+                     :[[x,232],...branch.slice().reverse(),[x,mid]];
+      g+=route(leg,c,dir,clock,2,4)+route(phase,c,dir,clock,3,4);
+    }
+    g+=text(end+7,294,phases[k],'middle',c)+circle(x,mid,4,c);
+    g+=text(end,116,`${phases[k]} ${fmt(i)} A`,'middle',c);
+    g+=text(x,217,active?(diode?'D':'S')+n:'—','middle',c);
+  });
+  return g+circle(...star,4,'#fff')+text(257,366,`O · ${tr('motorShort')}`,'start');
+}
+function initCircuit(){
+  $('circuit').setAttribute('viewBox',photoMode?'0 0 1709 682':'0 0 510 374');
+  $('circuit').innerHTML=(photoMode?'<image href="inverter.png" width="1709" height="682"/>':'')
+    +'<g id="overlay" pointer-events="none"></g>';
+  dirty=true;
+}
+function drawCircuit(s){
+  const clock=(simTime/TS+cursor)*.36;
+  $('overlay').innerHTML=photoMode?drawPhoto(s,clock):drawBridge(s,clock);
+  $('imageNote').textContent=tr(photoMode?'imageOn':'imageOff');
+  $('circuitData').replaceChildren(...phases.map((p,k)=>{
+    const h=carrier(s,k),el=document.createElement('div');
+    const device=h.diode?`S${h.n}${tr('diode')}`:`${tr('sw')} S${h.n}`;
+    el.style.color=colors[k];
+    el.textContent=`${p}${tr('phase')} ${fmt(h.i)} A · ${
+      h.active?`${tr(h.i>0?'pos':'neg')} · ${device}`:tr('near')}`;
+    return el;
+  }));
+}
+
+function drawMotor(s){
+  const cx=135,cy=139,pt=(a,r)=>[cx+r*Math.cos(a),cy-r*Math.sin(a)];
+  const q=quantities(s);
+  let g=circle(cx,cy,116,'#101b2b','#677f9e',10)+circle(cx,cy,70,'#334155','#a4b8d0',2);
+  for(let k=0;k<12;k++){
+    const a=k*TAU/12,[x,y]=pt(a,99),p=k%3;
+    const i=s.i[p],gain=Math.min(1,Math.abs(i)/3);
+    g+=`<rect x="${x-13}" y="${y-9}" width="26" height="18" rx="3"
+      fill="${colors[p]}" opacity="${.3+.7*gain}" transform="rotate(${-a*180/Math.PI} ${x} ${y})"/>`;
+    g+=text(x,y+4,phases[p]);
+  }
+  for(let k=0;k<8;k++){
+    const [x,y]=pt(s.angle+k*TAU/8,56);
+    g+=circle(x,y,12,k%2?'#2563eb':'#dc2626',k===0?'#fff':'#0f172a',k===0?3:1);
+    g+=text(x,y+4,k%2?'S':'N');
+  }
+  g+=arrow(cx,cy,...pt(s.angle,42),'#c084fc');
+  const mag=Math.hypot(q.alpha,q.beta);
+  if(mag>.01){
+    const nearest=s.angle+signed(Math.atan2(q.beta,q.alpha)-P*s.angle)/P;
+    g+=arrow(cx,cy,...pt(nearest,57+28*Math.min(1,mag/3)),'#facc15');
+  }
+  [
+    `${tr('mech')} ${fmt(wrap(s.angle)*180/Math.PI,1)}°`,
+    `${tr('rpm')} ${fmt(s.omega*60/TAU,1)} rpm`,
+    `${tr('sync')} ${fmt(cycle.f*60/P,1)} rpm`,
+    `i_d ${fmt(q.id)} A`,`i_q ${fmt(q.iq)} A`,
+    `${tr('torque')} ${fmt(q.torque,3)} N·m`,
+    `${tr('activeLoad')} ${fmt(cycle.load*Math.tanh(s.omega/.5),3)} N·m`
+  ].forEach((v,k)=>{g+=text(268,53+k*28,v,'start');});
+  $('motor').innerHTML=g;
+  $('motorData').textContent=`${tr('voltage')}：${s.volts.map(v=>fmt(v,1)).join(' / ')} V`;
+}
+function drawVector(s){
+  const cx=220,cy=122,r=96;
+  const pt=(a,d=r)=>[cx+d*Math.cos(a),cy-d*Math.sin(a)];
+  const pts=vectors.map((_,k)=>pt(k*W));
+  const poly=p=>p.map(q=>q.join(',')).join(' ');
+  let g=`<polygon points="${poly([[cx,cy],pts[cycle.sector],pts[(cycle.sector+1)%6]])}" fill="#164e63"/>
+    <polygon points="${poly(pts)}" fill="none" stroke="#728bad"/>`;
+  g+=line(77,cy,364,cy)+line(cx,13,cx,231)+text(376,cy+4,'α')+text(cx+13,17,'β');
+  pts.forEach(([x,y],k)=>{
+    const [lx,ly]=pt(k*W,r+24);
+    g+=line(cx,cy,x,y,'#466181',1)+circle(x,y,3,'#a5bddb')+text(lx,ly+4,vectors[k]);
+  });
+  const k=vectors.indexOf(s.bits);
+  g+=k<0?circle(cx,cy,8,'none','#facc15',2):arrow(cx,cy,...pts[k],'#facc15','5 4');
+  if(cycle.m>1e-6)g+=arrow(cx,cy,...pt(cycle.theta,r*cycle.m*Math.sqrt(3)/2),'#22d3ee');
+  $('vector').innerHTML=g;
+}
+const waveX=t=>62+916*t;
+function buildWave(){
+  const samples=[...Array.from({length:121},(_,k)=>k/120),
+    ...cycle.valid.map(s=>s.start)].sort((a,b)=>a-b);
+  const currents=samples.map(t=>cycle.at(t).i);
+  const peak=Math.max(1,...currents.flat().map(Math.abs)),y=i=>162-41*i/peak;
+  let g=line(waveX(0),162,waveX(1),162)+text(30,166,'0 A');
+  g+=text(54,124,`+${fmt(peak,1)} A`,'end')+text(54,206,`−${fmt(peak,1)} A`,'end');
+  for(let k=0;k<=4;k++){
+    const x=waveX(k/4);g+=line(x,10,x,209,'#30435e',1)+text(x,223,`${250*k} µs`);
+  }
+  phases.forEach((p,k)=>{
+    const base=37+k*27,c=colors[k];
+    g+=text(30,base,p,'middle',c)+line(waveX(0),base,waveX(1),base,'#30435e',1);
+    const gates=cycle.valid.flatMap(s=>{
+      const h=base-17*Number(s.bits[k]);return [[waveX(s.start),h],[waveX(s.end),h]];
+    });
+    g+=trace(gates,c)+trace(samples.map((t,j)=>[waveX(t),y(currents[j][k])]),c);
+  });
+  return {g,y};
+}
+function drawWave(s){
+  const w=cycle.wave||(cycle.wave=buildWave()),x=waveX(cursor);
+  $('wave').innerHTML=w.g+line(x,8,x,209,'#fff',1,'4 4')
+    +s.i.map((i,k)=>circle(x,w.y(i),3.6,colors[k],'#fff')).join('');
+}
+
+async function init3D(){
+  const [T,{OrbitControls}]=await Promise.all([
+    import('three'),import('three/addons/controls/OrbitControls.js')
+  ]);
+  const host=$('view3'),scene=new T.Scene();
+  scene.background=new T.Color(0x0d1626);
+  const renderer=new T.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+  host.append(renderer.domElement);
+  const camera=new T.PerspectiveCamera(38,1,.1,60);
+  let controls;
+  const render=()=>renderer.render(scene,camera);
+
+  function pose(top){
+    controls?.dispose();
+    // 从 -Y 端观察：与 2D 一样，+X 向右、+Z 向上，正机械角逆时针。
+    camera.up.set(0,top?0:1,top?1:0);
+    camera.position.set(...(top?[0,-13.8,0]:[8,-9,9]));
+    camera.lookAt(0,0,0);
+    controls=new OrbitControls(camera,renderer.domElement);
+    controls.minDistance=6;controls.maxDistance=26;controls.enablePan=false;
+    controls.addEventListener('change',render);
+    render();
+  }
+
+  scene.add(new T.HemisphereLight(0xe4efff,0x7284a2,2));
+  const light=new T.DirectionalLight(0xffffff,2.2);
+  light.position.set(4,-7,6);scene.add(light);
+
+  const radial=a=>new T.Vector3(Math.cos(a),0,Math.sin(a));
+  const mat=color=>new T.MeshStandardMaterial({color,roughness:.55,metalness:.25});
+  const L=1.8;
+  function extrude(shape,material){
+    const g=new T.ExtrudeGeometry(shape,{depth:L,bevelEnabled:false,curveSegments:36});
+    g.rotateX(Math.PI/2);g.translate(0,L/2,0);
+    return new T.Mesh(g,material);
+  }
+  function ring(outer,inner,material){
+    const shape=new T.Shape(),hole=new T.Path();
+    shape.absarc(0,0,outer,0,TAU,false);
+    hole.absarc(0,0,inner,0,TAU,true);shape.holes.push(hole);
+    return extrude(shape,material);
+  }
+  function magnet(outer,inner,half,material){
+    const shape=new T.Shape();
+    shape.absarc(0,0,outer,-half,half,false);
+    shape.absarc(0,0,inner,half,-half,true);shape.closePath();
+    return extrude(shape,material);
+  }
+
+  scene.add(ring(3.75,3.25,mat(0x687e98)));
+  const rotor=new T.Group();scene.add(rotor);
+  rotor.add(new T.Mesh(new T.CylinderGeometry(1.84,1.84,L,64),mat(0x536984)));
+  rotor.add(new T.Mesh(new T.CylinderGeometry(.29,.29,L+.95,32),mat(0xbbccdc)));
+  const poleMats=[mat(0xe5484d),mat(0x356cf1)];
+  for(let k=0;k<2*P;k++){
+    const m=magnet(2.12,1.83,.82*TAU/(4*P),poleMats[k%2]);
+    m.rotation.y=-k*TAU/(2*P);rotor.add(m);
+  }
+  const mark=new T.Mesh(new T.SphereGeometry(.075,16,10),
+    new T.MeshBasicMaterial({color:0xffffff}));
+  mark.position.set(2,-L/2-.07,0);rotor.add(mark);
+
+  const toothGeo=new T.BoxGeometry(.60,L,.46),toothMat=mat(0x9caec3);
+  const coils=[];
+  for(let k=0;k<12;k++){
+    const a=k*TAU/12,phase=k%3;
+    const coil=new T.Group();
+    coil.position.copy(radial(a).multiplyScalar(3));coil.rotation.y=-a;
+    scene.add(coil);
+    coil.add(new T.Mesh(toothGeo,toothMat));
+
+    // 正电流沿顶点顺序；局部环路法向朝外。
+    const pts=[[0,-1.13,-.34],[0,1.13,-.34],[0,1.13,.34],[0,-1.13,.34]]
+      .map(p=>new T.Vector3(...p));
+    const path=new T.CurvePath();
+    pts.forEach((p,j)=>path.add(new T.LineCurve3(p,pts[(j+1)%pts.length])));
+    const c=new T.Color(colors[phase]),wireMat=mat(c);
+    wireMat.emissive.copy(c);
+    coil.add(new T.Mesh(new T.TubeGeometry(path,48,.045,8,true),wireMat));
+
+    const arrows=pts.map((p,j)=>{
+      const q=pts[(j+1)%pts.length],dir=q.clone().sub(p).normalize();
+      const mid=p.clone().lerp(q,.5);
+      mid.x+=.075;
+      const obj=new T.ArrowHelper(dir,mid.clone(),.05,c);
+      obj.visible=false;coil.add(obj);
+      return {obj,mid,dir,back:dir.clone().negate(),max:j%2===0?1.12:.52};
+    });
+    coils.push({phase,wireMat,arrows});
+  }
+  function samples(radius,height,pos,neg){
+    return Array.from({length:64},(_,k)=>{
+      const a=k*TAU/64,dir=radial(a);
+      const obj=new T.ArrowHelper(dir,new T.Vector3(radius*dir.x,height,radius*dir.z),.05,pos);
+      obj.visible=false;scene.add(obj);
+      return {a,dir,back:dir.clone().negate(),obj,pos:new T.Color(pos),neg:new T.Color(neg)};
+    });
+  }
+  const stator=samples(2.55,-L/2-.12,0xffd166,0xc084fc);
+  const permanent=samples(2.30,-L/2-.22,0xff9754,0x49e1df);
+  function gap(list,on,value){
+    for(const q of list){
+      const v=on?value(q.a):0;
+      q.obj.visible=Math.abs(v)>.035;
+      if(!q.obj.visible)continue;
+      q.obj.setDirection(v>0?q.dir:q.back);
+      q.obj.setColor(v>0?q.pos:q.neg);
+      const len=.19*Math.min(1,Math.abs(v));
+      q.obj.setLength(len,Math.min(.075,len*.55),Math.min(.06,len*.5));
+    }
+  }
+  function draw(s){
+    rotor.rotation.y=-wrap(s.angle);
+    const show=$('showI').checked;
+    for(const {phase,wireMat,arrows} of coils){
+      const i=s.i[phase],gain=Math.min(1,Math.abs(i)/3);
+      wireMat.emissiveIntensity=.45*gain;
+      for(const a of arrows){
+        a.obj.visible=show&&Math.abs(i)>=.01;
+        if(!a.obj.visible)continue;
+        const dir=i>0?a.dir:a.back,len=Math.max(.025,a.max*gain);
+        a.obj.position.copy(a.mid).addScaledVector(dir,-len/2);
+        a.obj.setDirection(dir);
+        a.obj.setLength(len,Math.min(.14,len*.5),Math.min(.1,len*.5));
+      }
+    }
+    const mode=$('field').value,{alpha,beta}=quantities(s);
+    // 各自归一化，仅表示径向基本波的方向与相对幅值。
+    gap(stator,mode==='both'||mode==='stator',
+      a=>(alpha*Math.cos(P*a)+beta*Math.sin(P*a))/3);
+    gap(permanent,mode==='both'||mode==='rotor',
+      a=>Math.cos(P*(a-s.angle)));
+    render();
+  }
+  function resize(){
+    if(!host.clientWidth||!host.clientHeight)return;
+    camera.aspect=host.clientWidth/host.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(host.clientWidth,host.clientHeight,false);
+    render();
+  }
+  pose(false);resize();
+  const observer=new ResizeObserver(resize);observer.observe(host);
+  $('top').onclick=()=>pose(true);
+  $('iso').onclick=()=>pose(false);
+  return {draw};
+}
+
+const stepButtons=Array.from({length:7},(_,k)=>{
+  const b=document.createElement('button');
+  b.type='button';
+  b.onclick=()=>{running=false;cursor=cycle.segments[k].start;dirty=true;};
+  $('steps').append(b);return b;
+});
+function draw(){
+  const s=cycle.at(cursor);
+  drawCircuit(s);drawMotor(s);drawVector(s);drawWave(s);motor3?.draw(s);
+  $('note3').textContent=status3?tr(status3):'';
+  $('play').textContent=tr(running?'pause':'play');
+  $('mOut').textContent=fmt(num('m'));
+  $('fOut').textContent=`${num('f')} Hz`;
+  $('lOut').textContent=`${fmt(num('l'),1)} mH`;
+  $('loadOut').textContent=`${fmt(num('load'))} N·m`;
+  $('speedOut').textContent=`${num('speed')} ${tr('cycles')} · ×${fmt(num('speed')*TS,3)}`;
+  $('scrub').value=Math.round(cursor*1000);
+  $('times').textContent=`${tr('sector')} ${cycle.sector+1} · T₁ ${fmt(cycle.t1*1000,1)} µs · T₂ ${fmt(cycle.t2*1000,1)} µs · T₀ ${fmt(cycle.t0*1000,1)} µs`;
+  $('status').textContent=`${tr('state')} ${s.bits} · ${tr('stage')} ${s.k+1}/7 · ${
+    Math.round(cursor*1000)} µs · ${tr('time')} ${fmt(simTime+cursor*TS,3)} s · ${tr('curF')} ${fmt(cycle.f,2)} Hz`;
+  stepButtons.forEach((b,k)=>{
+    const seg=cycle.segments[k],html=`${seg.bits}<small>${fmt(seg.width*1000,1)} µs</small>`;
+    if(b.innerHTML!==html)b.innerHTML=html;
+    b.disabled=seg.width<=1e-11;
+    b.setAttribute('aria-pressed',String(s.k===k));
+  });
+}
+function setLanguage(){
+  lang=$('lang').value==='ja'?1:0;
+  document.documentElement.lang=lang?'ja':'zh-CN';
+  document.title=tr('title');
+  document.querySelectorAll('[data-t]').forEach(el=>{el.textContent=tr(el.dataset.t);});
+  for(const id of ['circuit','motor','vector','wave'])$(id).setAttribute('aria-label',tr(id));
+  dirty=true;
+}
+$('lang').onchange=()=>{
+  try{localStorage.setItem('svpwmPmsmLang',$('lang').value);}catch{}
+  setLanguage();
+};
+$('start').onclick=()=>reset(true);
+$('reset').onclick=()=>reset(false);
+$('play').onclick=()=>{running=!running;last=0;dirty=true;};
+$('scrub').oninput=()=>{running=false;cursor=num('scrub')/1000;dirty=true;};
+$('step').onclick=()=>{
+  running=false;
+  const seg=cycle.valid.find(q=>q.start>cursor+1e-11);
+  if(seg)cursor=seg.start;else{nextCycle();cursor=0;}
+  dirty=true;
+};
+for(const id of ['m','f','l','load','speed'])$(id).oninput=()=>{dirty=true;};
+for(const id of ['showI','field'])$(id).onchange=()=>{dirty=true;};
+
+initCircuit();
+const photo=new Image();
+photo.onload=()=>{photoMode=true;initCircuit();};
+photo.onerror=()=>{photoMode=false;initCircuit();};
+photo.src='inverter.png';
+
+reset(false);setLanguage();
+const controls3=['top','iso','showI','field'];
+for(const id of controls3)$(id).disabled=true;
+init3D().then(view=>{
+  motor3=view;status3='';dirty=true;
+  for(const id of controls3)$(id).disabled=false;
+}).catch(()=>{
+  status3='fail';$('view3').hidden=true;dirty=true;
+});
+function frame(now){
+  const dt=last?clamp((now-last)/1000,0,.05):0;
+  last=now;
+  if(running){
+    cursor+=dt*num('speed');
+    while(cursor>=1){cursor-=1;nextCycle();}
+    dirty=true;
+  }
+  if(dirty){dirty=false;draw();}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
